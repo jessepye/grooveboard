@@ -112,6 +112,14 @@ describe('realtime app', () => {
       expect(state).toEqual({ type: 'state', items: [{ page: 0, item: stroke('s00001') }], done: true })
     })
 
+    it('passes on the page a newcomer is on, from their hello', async () => {
+      await join('a')
+      sender.clear()
+      await connect('b')
+      await say('b', { type: 'hello', name: 'Brave Otter', color: '#F25B3A', page: 2 })
+      expect(sender.to('a')).toEqual([{ type: 'join', peer: { id: 'b', name: 'Brave Otter', color: '#F25B3A', page: 2 } }])
+    })
+
     it('tells the others who joined, and who left', async () => {
       await join('a')
       await join('b', 'Brave Otter')
@@ -153,10 +161,27 @@ describe('realtime app', () => {
     it('passes on updates only when they won', async () => {
       await say('a', { type: 'add', page: 0, items: [sticky('n00001')] })
       sender.clear()
-      await say('a', { type: 'update', page: 0, item: sticky('n00001', { u: NOW + 2, text: 'new' }) })
-      await say('b', { type: 'update', page: 0, item: sticky('n00001', { u: NOW + 1, text: 'stale' }) })
-      expect(sender.to('b')).toEqual([{ type: 'update', page: 0, item: sticky('n00001', { u: NOW + 2, text: 'new' }) }])
+      await say('a', { type: 'update', page: 0, items: [sticky('n00001', { u: NOW + 2, text: 'new' })] })
+      await say('b', { type: 'update', page: 0, items: [sticky('n00001', { u: NOW + 1, text: 'stale' })] })
+      expect(sender.to('b')).toEqual([{ type: 'update', page: 0, items: [sticky('n00001', { u: NOW + 2, text: 'new' })] }])
       expect(sender.to('a')).toEqual([])
+    })
+
+    it('stores an update of several items and passes on, in one message, the ones that won', async () => {
+      await say('a', { type: 'add', page: 0, items: [sticky('n00001'), sticky('n00002')] })
+      sender.clear()
+      await say('a', { type: 'update', page: 0, items: [sticky('n00001', { u: NOW + 2, x: 50 }), sticky('n00002', { u: NOW + 2, x: 60 }), sticky('gone01', { u: NOW + 2 })] })
+      expect(sender.to('b')).toEqual([{ type: 'update', page: 0, items: [sticky('n00001', { u: NOW + 2, x: 50 }), sticky('n00002', { u: NOW + 2, x: 60 })] }])
+      expect((await store.loadItems(BOARD)).map(i => (i.item as { x: number }).x)).toEqual([50, 60])
+    })
+
+    it('passes on the page someone moved to, and tells newcomers where everyone is', async () => {
+      await say('a', { type: 'page', page: 3 })
+      expect(sender.to('b')).toEqual([{ type: 'page', from: 'a', page: 3 }])
+      expect(sender.to('a')).toEqual([])
+      await join('c', 'Calm Owl')
+      const [welcome] = sender.to('c')
+      expect(welcome).toMatchObject({ peers: expect.arrayContaining([{ id: 'a', name: 'Happy Panda', color: '#F25B3A', page: 3 }]) })
     })
 
     it('passes on deletes, naming only what was really deleted', async () => {

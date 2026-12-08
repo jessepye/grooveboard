@@ -92,6 +92,19 @@ describe('cutItem', () => {
     expect(inked(pieces, x, y)).toBe(false)
   })
 
+  it('cuts a filled shape across its inside too', () => {
+    // A rub straight down through the middle of a filled rectangle splits it in two.
+    const pieces = cut(shape({ filled: true }), [200, 50, 200, 250], 10)!
+    expect(pieces).toHaveLength(2)
+    expect(inked(pieces, 150, 150)).toBe(true)
+    expect(inked(pieces, 250, 150)).toBe(true)
+    expect(inked(pieces, 200, 150)).toBe(false)
+    // The same, drawn from the other corner (the outline runs the other way round).
+    const reversed = cut(shape({ filled: true, x1: 300, y1: 200, x2: 100, y2: 100 }), [200, 50, 200, 250], 10)!
+    expect(reversed).toHaveLength(2)
+    expect(inked(reversed, 150, 150)).toBe(true)
+  })
+
   it('cuts stamps, solid like a pen', () => {
     const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, x: 200, y: 200 }
     // A rub straight down the middle splits the dot in two.
@@ -152,6 +165,15 @@ describe('fills elsewhere', () => {
     const b = itemBounds(piece)
     expect(b.x).toBeCloseTo(70, 0)
     expect(b.w).toBeCloseTo(60, 0)
+  })
+})
+
+describe('filled shapes elsewhere', () => {
+  it('are hit anywhere inside, an outline only on its edge', () => {
+    expect(hitItem(shape({ filled: true }), 200, 150, 2)).toBe(true)
+    expect(hitItem(shape({ shape: 'ellipse', filled: true }), 200, 150, 2)).toBe(true)
+    expect(hitItem(shape(), 200, 150, 2)).toBe(false)
+    expect(hitItem(shape({ filled: true }), 400, 150, 2)).toBe(false)
   })
 })
 

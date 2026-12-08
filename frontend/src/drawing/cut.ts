@@ -58,6 +58,14 @@ export function cutItem(item: Item, rub: Rub, newId: () => string, u: number): F
   return pieces
 }
 
+/** A shape or stamp as a fill of the same look, in its place (same id and times): for
+ * turning it at an angle a shape or stamp can't hold (transform.ts). */
+export function asFill(item: Shape | Stamp): Fill {
+  const tree = new PolyTree64()
+  booleanOpWithPolyTree(ClipType.Union, outlineOf(item), [], tree, FillRule.NonZero)
+  return { kind: 'fill', id: item.id, t: item.t, u: item.u, tool: 'pen', color: item.color, rings: fitLimits(treePieces(tree).flat()) }
+}
+
 // ─── outlines ────────────────────────────────────────────────────────────────
 
 /** The area an item covers, as Clipper paths. */
@@ -77,12 +85,14 @@ export function outlineOf(item: Stroke | Shape | Fill | Stamp): Paths64 {
 function shapeOutline(s: Shape): Paths64 {
   const { x1, y1, x2, y2 } = s
   switch (s.shape) {
+    // A filled shape covers its inside as well as its outline: the polygon grown by
+    // half the outline's width.
     case 'rect':
-      return widen([toPath([x1, y1, x2, y1, x2, y2, x1, y2])], s.size, EndType.Joined)
+      return widen([toPath([x1, y1, x2, y1, x2, y2, x1, y2])], s.size, s.filled ? EndType.Polygon : EndType.Joined)
     case 'ellipse': {
       // shapeSegments gives the ellipse as a closed polygon.
       const ring = shapeSegments(s).flatMap(([ax, ay]) => [ax, ay])
-      return widen([toPath(ring)], s.size, EndType.Joined)
+      return widen([toPath(ring)], s.size, s.filled ? EndType.Polygon : EndType.Joined)
     }
     case 'line':
       return widen([toPath([x1, y1, x2, y2])], s.size, EndType.Round)

@@ -28,6 +28,24 @@ const shape = (over: Partial<Shape> = {}): Shape => ({
 })
 
 describe('drawItem', () => {
+  it('fills a filled rectangle or circle with its color, under its outline', () => {
+    for (const kind of ['rect', 'ellipse'] as const) {
+      const { ctx, calls } = fakeCtx()
+      drawItem(ctx, shape({ shape: kind, filled: true }))
+      expect(calls).toContain('fillStyle=#445566')
+      const filled = calls.findIndex(c => c === 'fill()' || c.startsWith('fillRect('))
+      const stroked = calls.findIndex(c => c === 'stroke()' || c.startsWith('strokeRect('))
+      expect(filled).toBeGreaterThan(-1)
+      expect(filled).toBeLessThan(stroked)
+    }
+  })
+
+  it('leaves an outline-only shape empty inside', () => {
+    const { ctx, calls } = fakeCtx()
+    drawItem(ctx, shape({ shape: 'ellipse' }))
+    expect(calls.some(c => c === 'fill()' || c.startsWith('fillRect('))).toBe(false)
+  })
+
   it('draws a pen stroke as a round-capped polyline', () => {
     const { ctx, calls } = fakeCtx()
     drawItem(ctx, stroke())

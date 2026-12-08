@@ -108,7 +108,9 @@ export class BoardSession {
   private held: ServerMessage[] = []
   private outbox: ClientMessage[] = []
   private sentLog: { msg: ClientMessage; at: number }[] = []
-  private pendingUpdates = new Map<string, ClientMessage>()
+  /** Updates waiting to go: page → item id → newest version. */
+  private pendingUpdates = new Map<number, Map<string, Item>>()
+  private page = 0
   private pendingDels = new Map<number, Set<string>>()
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
@@ -188,7 +190,7 @@ export class BoardSession {
     this.joined = false
     ws.onopen = () => {
       this.attempts = 0
-      this.sendNow({ type: 'hello', ...this.opts.identity })
+      this.sendNow({ type: 'hello', ...this.opts.identity, page: this.page })
     }
     ws.onmessage = e => {
       try {
@@ -279,8 +281,11 @@ export class BoardSession {
         break
       }
       case 'update':
-        this.clock.observe(msg.item.u)
+        for (const item of msg.items) this.clock.observe(item.u)
         patch = { board: applyOp(s.board, msg) }
+        break
+      case 'page':
+        patch = { peers: s.peers.map(p => (p.id === msg.from ? { ...p, page: msg.page } : p)) }
         break
       case 'del':
       case 'meta':
@@ -367,9 +372,17 @@ export class BoardSession {
   /** `before` makes the change undoable; leave it out for in-between steps of a drag. */
   update(page: number, item: Item, opts: Edit & { before?: Item } = {}) {
     if (opts.before) {
-      this.record({ undo: [{ type: 'update', page, item: opts.before }], redo: [{ type: 'update', page, item }], group: opts.group })
+      this.record({ undo: [{ type: 'update', page, items: [opts.before] }], redo: [{ type: 'update', page, items: [item] }], group: opts.group })
     }
-    this.apply({ type: 'update', page, item })
+    this.apply({ type: 'update', page, items: [item] })
+  }
+
+  /** The page you're looking at, so others can follow you. Sent when it changes (and
+   * in hello), even with nobody else here: the service remembers it for newcomers. */
+  setPage(page: number) {
+    if (page === this.page) return
+    this.page = page
+    if (this.joined) this.sendNow({ type: 'page', page })
   }
 
   remove(page: number, ids: string[], opts: Edit = {}) {
@@ -419,8 +432,8 @@ export class BoardSession {
     if (change.type === 'add') return { ...change, items: change.items.map(i => ({ ...i, u: this.clock.next() })) }
     if (change.type === 'update') {
       // Only bring back an earlier version if the item is still there.
-      if (!this.snap.board.pages[change.page]?.[change.item.id]) return change
-      return { ...change, item: { ...change.item, u: this.clock.next() } }
+      const page = this.snap.board.pages[change.page]
+      return { ...change, items: change.items.map(i => (page?.[i.id] ? { ...i, u: this.clock.next() } : i)) }
     }
     return change
   }
@@ -443,7 +456,9 @@ export class BoardSession {
 
   private queue(msg: ClientMessage) {
     if (msg.type === 'update') {
-      this.pendingUpdates.set(msg.item.id, msg)
+      const waiting = this.pendingUpdates.get(msg.page) ?? new Map<string, Item>()
+      for (const item of msg.items) waiting.set(item.id, item)
+      this.pendingUpdates.set(msg.page, waiting)
       return this.scheduleFlush()
     }
     if (msg.type === 'del') {
@@ -472,7 +487,7 @@ export class BoardSession {
       const list = [...ids]
       for (let i = 0; i < list.length; i += LIMITS.maxIdsPerMessage) msgs.push({ type: 'del', page, ids: list.slice(i, i + LIMITS.maxIdsPerMessage) })
     }
-    msgs.push(...this.pendingUpdates.values())
+    for (const [page, items] of this.pendingUpdates) msgs.push(...batches([...items.values()]).map(b => ({ type: 'update', page, items: b }) as const))
     this.pendingDels.clear()
     this.pendingUpdates.clear()
     msgs.forEach(m => this.sendOrHold(m))
@@ -573,23 +588,28 @@ export function pace(others: number, minMs: number, maxMs: number): number | nul
   return ms > maxMs ? null : ms
 }
 
-/** The message(s) a change becomes: big adds are split to fit API Gateway's limit. */
+/** The message(s) a change becomes: big adds and updates are split to fit API Gateway's limit. */
 export function messagesFor(change: Change): ClientMessage[] {
-  if (change.type !== 'add') return [change]
-  const out: ClientMessage[] = []
+  if (change.type !== 'add' && change.type !== 'update') return [change]
+  return batches(change.items).map(items => ({ type: change.type, page: change.page, items }))
+}
+
+/** Items split into groups that fit in one message. */
+function batches(items: Item[]): Item[][] {
+  const out: Item[][] = []
   let batch: Item[] = []
   let bytes = 0
-  for (const item of change.items) {
+  for (const item of items) {
     const n = JSON.stringify(item).length
     if (batch.length && (batch.length >= LIMITS.maxItemsPerMessage || bytes + n > BYTES_PER_MESSAGE)) {
-      out.push({ type: 'add', page: change.page, items: batch })
+      out.push(batch)
       batch = []
       bytes = 0
     }
     batch.push(item)
     bytes += n
   }
-  if (batch.length) out.push({ type: 'add', page: change.page, items: batch })
+  if (batch.length) out.push(batch)
   return out
 }
 

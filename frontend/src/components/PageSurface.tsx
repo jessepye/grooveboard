@@ -11,7 +11,8 @@ import {
   type Background, type Item, type Peer, type Sticky, type TextBox,
 } from '@grooveboard/shared'
 import { drawItems, drawLaser, drawShape, drawStamp, drawStroke, LASER_FADE_MS } from '../drawing/render'
-import { itemBounds, newSticky, newText, startGesture, type Gesture, type GestureTarget, type ToolSettings } from '../drawing/gestures'
+import { newSticky, newText, startGesture, type Gesture, type GestureTarget, type Handle, type SelectContext, type ToolSettings } from '../drawing/gestures'
+import { groupBounds } from '../drawing/transform'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { Icon } from './Icon'
 import { StickyNote } from './StickyNote'
@@ -25,8 +26,9 @@ interface PageSurfaceProps {
   settings: ToolSettings
   background: Background
   showCursors: boolean
-  selected: string | null
-  onSelect(id: string | null): void
+  /** The ids of what's selected (on this page). */
+  selection: string[]
+  onSelect(ids: string[]): void
   scrollRef: RefObject<HTMLDivElement | null>
 }
 
@@ -48,7 +50,7 @@ function setupCanvas(cv: HTMLCanvasElement | null, backing: number) {
 }
 
 export function PageSurface(props: PageSurfaceProps) {
-  const { session, snapshot, page, scale, settings, background, showCursors, selected, onSelect, scrollRef } = props
+  const { session, snapshot, page, scale, settings, background, showCursors, selection, onSelect, scrollRef } = props
   const baseRef = useRef<HTMLCanvasElement>(null)
   const overlayRef = useRef<HTMLCanvasElement>(null)
   const pageRef = useRef<HTMLDivElement>(null)
@@ -60,6 +62,8 @@ export function PageSurface(props: PageSurfaceProps) {
   const frame = useRef<number | null>(null)
   const [newStickyId, setNewStickyId] = useState<string | null>(null)
   const [draftText, setDraftText] = useState<TextBox | null>(null)
+  /** The selection's box while it is being turned (it turns with it). */
+  const [turning, setTurning] = useState<Gesture['box']>(null)
 
   const pageRecord = snapshot.board.pages[page]
   const items = useMemo(() => (pageRecord ? pageItems(snapshot.board, page) : []), [pageRecord]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -114,6 +118,7 @@ export function PageSurface(props: PageSurfaceProps) {
       const p = g?.preview
       if (p?.kind === 'ink' && g?.kind === 'ink') drawStroke(ctx, p)
       else if (p?.kind === 'shape') drawShape(ctx, p)
+      else if (p?.kind === 'marquee') drawMarquee(ctx, p, scale)
       else if (p?.kind === 'stamp') drawStamp(ctx, p)
       else if (p?.kind === 'laser') {
         drawLaser(ctx, p.pts, p.times, now)
@@ -124,7 +129,7 @@ export function PageSurface(props: PageSurfaceProps) {
       if (animating) requestOverlay()
     }
     requestOverlay()
-  }, [backing, page, session, requestOverlay])
+  }, [backing, page, session, requestOverlay, scale])
 
   useEffect(() => {
     requestOverlay()
@@ -147,14 +152,16 @@ export function PageSurface(props: PageSurfaceProps) {
     nextTime: () => session.clock.next(),
   }), [page, session])
 
-  // Share ink while it is drawn.
+  // Share ink while it is drawn, and snap a pen stroke held still to a shape.
   useEffect(() => {
     const id = setInterval(() => {
-      const ink = gesture.current?.takeLive()
+      const g = gesture.current
+      const ink = g?.takeLive()
       if (ink) session.live(page, ink)
+      if (g?.hold?.(Date.now())) requestOverlay()
     }, LIVE_SEND_MS)
     return () => clearInterval(id)
-  }, [page, session])
+  }, [page, session, requestOverlay])
 
   const toPage = (e: { clientX: number; clientY: number }) => {
     const r = pageRef.current!.getBoundingClientRect()
@@ -175,7 +182,9 @@ export function PageSurface(props: PageSurfaceProps) {
         if (g.preview?.kind === 'laser') fadingLasers.current.push(g.preview)
       }
       g.end(Date.now())
+      if (g.kind === 'marquee' || g.kind === 'select') onSelect(g.selection)
     }
+    setTurning(null)
     if (g.kind === 'erase-pixel') drawBase()
     requestOverlay()
   }
@@ -204,7 +213,7 @@ export function PageSurface(props: PageSurfaceProps) {
       const sticky = newSticky(x, y, s.stickyColor, session.clock.next())
       session.add(page, [sticky])
       setNewStickyId(sticky.id)
-      onSelect(sticky.id)
+      onSelect([sticky.id])
       return
     }
     if (s.tool === 'text') {
@@ -214,11 +223,17 @@ export function PageSurface(props: PageSurfaceProps) {
       ;(document.activeElement as HTMLElement | null)?.blur?.()
       const size = s.sizes.text
       setDraftText(newText(Math.max(0, x - 4), Math.max(0, y - size * 0.65), s.colors.text, size, 0))
-      onSelect(null)
+      onSelect([])
       return
     }
-    const g = startGesture(target, s, x, y, Date.now())
-    onSelect(g?.selected ?? null)
+    // A press on a handle of the selection box, or on a note or text box the selection
+    // took over (joinsSelection).
+    const el = e.target as HTMLElement
+    const handle = el.closest?.('[data-handle]')?.getAttribute('data-handle') as Handle | null
+    const on = el.closest?.('[data-item]')?.getAttribute('data-item') ?? undefined
+    const ctx: SelectContext = { selection, shift: e.shiftKey, handle: handle ?? undefined, on }
+    const g = startGesture(target, s, x, y, Date.now(), ctx)
+    onSelect(g?.selection ?? [])
     if (!g) return
     gesture.current = g
     gesturePointer.current = e.pointerId
@@ -226,6 +241,12 @@ export function PageSurface(props: PageSurfaceProps) {
     if (g.kind === 'erase-pixel') drawBase()
     requestOverlay()
   }
+
+  /** Whether the move tool's selection takes over a press on a sticky note or text box
+   * (which then reaches the page): shift-clicking adds it or takes it out, and pressing
+   * one that is part of a group drags the whole group. */
+  const joinsSelection = (id: string, e: PointerEvent<HTMLElement>) =>
+    settings.tool === 'select' && e.button === 0 && (e.shiftKey || (selection.length > 1 && selection.includes(id)))
 
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     if (e.pointerType === 'touch' && touches.current.has(e.pointerId)) {
@@ -251,6 +272,7 @@ export function PageSurface(props: PageSurfaceProps) {
       const p = toPage(ev)
       g.move(p.x, p.y, now, e.shiftKey)
     }
+    if (g.kind === 'rotate') setTurning(g.box ?? null)
     if (g.kind === 'erase-pixel' && g.preview?.kind === 'ink') {
       // Rub out just the newest bit, without redrawing the page.
       const ctx = baseRef.current?.getContext('2d')
@@ -276,7 +298,12 @@ export function PageSurface(props: PageSurfaceProps) {
 
   const stickies = items.filter((i): i is Sticky => i.kind === 'sticky')
   const texts = items.filter((i): i is TextBox => i.kind === 'text')
-  const selectedItem: Item | undefined = selected ? pageRecord?.[selected] : undefined
+  const selectedItems = selection.map(id => pageRecord?.[id]).filter((i): i is Item => !!i)
+  const single = selectedItems.length === 1 ? selectedItems[0].id : null
+  const multi = selectedItems.length > 1
+  // A lone sticky note or text box has its own controls; anything else gets the box.
+  const showBox = multi || (selectedItems.length === 1 && selectedItems[0].kind !== 'sticky' && selectedItems[0].kind !== 'text')
+  const selectOne = (id: string | null) => onSelect(id ? [id] : [])
   const eraseOnTap = settings.tool === 'eraser' && settings.eraserMode === 'stroke'
   const passThrough = settings.tool === 'laser' || (settings.tool === 'eraser' && settings.eraserMode === 'pixel')
   const peers = new Map<string, Peer>(snapshot.peers.map(p => [p.id, p]))
@@ -299,27 +326,34 @@ export function PageSurface(props: PageSurfaceProps) {
         <canvas ref={baseRef} style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT }} aria-hidden="true" />
         <canvas ref={overlayRef} className="gb-overlay" style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT }} aria-hidden="true" />
 
-        {selectedItem && (selectedItem.kind === 'stroke' || selectedItem.kind === 'shape' || selectedItem.kind === 'fill' || selectedItem.kind === 'stamp') && (
-          <SelectionBox item={selectedItem} onDelete={() => {
-            session.remove(page, [selectedItem.id])
-            onSelect(null)
-          }} />
-        )}
-
         {stickies.map(s => (
           <StickyNote
             key={s.id} item={s} page={page} session={session} scale={scale}
-            selected={selected === s.id} eraseOnTap={eraseOnTap} autoEdit={s.id === newStickyId} onSelect={onSelect}
+            selected={single === s.id} grouped={multi && selection.includes(s.id)} joinsSelection={e => joinsSelection(s.id, e)}
+            eraseOnTap={eraseOnTap} autoEdit={s.id === newStickyId} onSelect={selectOne}
           />
         ))}
         {texts.map(t => (
           <TextItem key={t.id} item={t} page={page} session={session} scale={scale}
-            selected={selected === t.id} eraseOnTap={eraseOnTap} onSelect={onSelect} />
+            selected={single === t.id} grouped={multi && selection.includes(t.id)} joinsSelection={e => joinsSelection(t.id, e)}
+            eraseOnTap={eraseOnTap} onSelect={selectOne} />
         ))}
+
+        {showBox && (
+          <SelectionBox
+            box={turning ?? { ...groupBounds(selectedItems)!, angle: 0 }}
+            scale={scale}
+            count={selectedItems.length}
+            onDelete={() => {
+              session.remove(page, selectedItems.map(i => i.id))
+              onSelect([])
+            }}
+          />
+        )}
         {draftText && (
           <TextItem
             key={`draft-${draftText.id}`} item={draftText} page={page} session={session} scale={scale} selected={false} eraseOnTap={false} draft
-            onSelect={onSelect}
+            onSelect={selectOne}
             onDraftDone={text => {
               setDraftText(null)
               if (!text) return
@@ -346,21 +380,90 @@ export function PageSurface(props: PageSurfaceProps) {
   )
 }
 
-function SelectionBox({ item, onDelete }: { item: Item; onDelete(): void }) {
-  const b = itemBounds(item)
-  const pad = 6
+interface SelectionBoxProps {
+  /** Where the selection is, and how far it is being turned. */
+  box: { x: number; y: number; w: number; h: number; angle: number }
+  scale: number
+  count: number
+  onDelete(): void
+}
+
+const CORNERS: { handle: Handle; label: string; x: 0 | 1; y: 0 | 1 }[] = [
+  { handle: 'nw', label: 'Resize from the top left corner', x: 0, y: 0 },
+  { handle: 'ne', label: 'Resize from the top right corner', x: 1, y: 0 },
+  { handle: 'sw', label: 'Resize from the bottom left corner', x: 0, y: 1 },
+  { handle: 'se', label: 'Resize from the bottom right corner', x: 1, y: 1 },
+]
+
+/** The box around the selection, with handles to resize it (corners) and turn it (the
+ * round one above). Pressing a handle is handled by the page (data-handle). The handles
+ * keep the same size on screen whatever the zoom. */
+function SelectionBox({ box, scale, count, onDelete }: SelectionBoxProps) {
+  const pad = 6 / scale
+  const k = 1 / scale
+  const left = box.x - pad
+  const top = box.y - pad
+  const w = box.w + 2 * pad
+  const h = box.h + 2 * pad
+  // Near the top of the page the turn handle and delete button go below the box, where
+  // they can still be reached.
+  const below = top < 40 * k && !box.angle
+  const reach = 28 * k
   return (
-    <>
-      <div className="gb-selection" style={{ left: b.x - pad, top: b.y - pad, width: b.w + 2 * pad, height: b.h + 2 * pad }} />
+    <div
+      className="gb-selection-frame"
+      style={{ left, top, width: w, height: h, transform: box.angle ? `rotate(${box.angle}rad)` : undefined }}
+      data-testid="selection"
+    >
+      <div className="gb-selection" style={{ borderWidth: 2 * k }} />
+      {CORNERS.map(c => (
+        <div
+          key={c.handle}
+          className={`gb-handle gb-handle-${c.handle}`}
+          data-handle={c.handle}
+          role="button"
+          aria-label={c.label}
+          style={{ left: c.x * w, top: c.y * h, transform: `translate(-50%, -50%) scale(${k})` }}
+        />
+      ))}
+      <div className="gb-rotate-stem" style={{ left: w / 2, top: below ? h : -reach, height: reach, width: 2 * k }} />
+      <div
+        className="gb-handle gb-handle-rotate"
+        data-handle="rotate"
+        role="button"
+        aria-label="Turn"
+        title="Drag to turn (hold Shift for steps)"
+        style={{ left: w / 2, top: below ? h + reach : -reach, transform: `translate(-50%, -50%) scale(${k})` }}
+      />
       <button
-        className="gb-delete-btn"
-        style={{ left: b.x + b.w + pad - 14, top: b.y - pad - 14 }}
-        aria-label="Delete"
+        className="gb-delete-btn gb-selection-delete"
+        style={below
+          ? { left: w, top: h + 2 * k, transform: `scale(${k})`, transformOrigin: '0 0' }
+          : { left: w, top: -30 * k, transform: `scale(${k})`, transformOrigin: '0 100%' }}
+        aria-label={count > 1 ? `Delete ${count} items` : 'Delete'}
+        title="Delete"
         onPointerDown={e => e.stopPropagation()}
         onClick={onDelete}
       >
         <Icon name="trash" size={15} />
       </button>
-    </>
+    </div>
   )
+}
+
+/** The selection box being dragged out with the move tool. */
+function drawMarquee(ctx: CanvasRenderingContext2D, m: { x1: number; y1: number; x2: number; y2: number }, scale: number) {
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = 1
+  const x = Math.min(m.x1, m.x2)
+  const y = Math.min(m.y1, m.y2)
+  const w = Math.abs(m.x2 - m.x1)
+  const h = Math.abs(m.y2 - m.y1)
+  ctx.fillStyle = 'rgba(79, 179, 232, 0.12)'
+  ctx.fillRect(x, y, w, h)
+  ctx.strokeStyle = '#4FB3E8'
+  ctx.lineWidth = 1.5 / scale
+  ctx.setLineDash([6 / scale, 4 / scale])
+  ctx.strokeRect(x, y, w, h)
+  ctx.setLineDash([])
 }

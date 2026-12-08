@@ -1,4 +1,4 @@
-// Settings: your made-up name, this browser's look, and the board's paper.
+// Settings: your made-up name, this browser's look and drawing help, and the board's paper.
 
 import { BACKGROUNDS, initials, randomIdentity, type Background } from '@grooveboard/shared'
 import { THEMES, TOOLBAR_POSITIONS, type Prefs } from '../lib/prefs'
@@ -67,6 +67,13 @@ export function SettingsModal({ prefs, onPrefs, background, onBackground, onClos
         <label className="gb-toggle">
           <input type="checkbox" checked={prefs.showCursors} onChange={e => onPrefs({ ...prefs, showCursors: e.target.checked })} />
           Show where others are pointing
+        </label>
+        <label className="gb-toggle">
+          <input type="checkbox" checked={prefs.snapShapes} onChange={e => onPrefs({ ...prefs, snapShapes: e.target.checked })} />
+          <span>
+            Snap pen drawings to shapes
+            <span className="gb-choice-desc">Draw a rough line, circle or box and hold the pen still at the end to make it neat.</span>
+          </span>
         </label>
       </section>
 

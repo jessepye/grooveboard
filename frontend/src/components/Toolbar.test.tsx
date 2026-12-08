@@ -5,8 +5,8 @@ import { useState } from 'react'
 import { Toolbar } from './Toolbar'
 import { DEFAULT_SETTINGS, type ToolSettings } from '../drawing/gestures'
 
-function Harness({ onClear = () => {}, spy }: { onClear?: () => void; spy?: (s: ToolSettings) => void }) {
-  const [settings, setSettings] = useState(DEFAULT_SETTINGS)
+function Harness({ onClear = () => {}, spy, initial = {} }: { onClear?: () => void; spy?: (s: ToolSettings) => void; initial?: Partial<ToolSettings> }) {
+  const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, ...initial })
   return (
     <Toolbar
       settings={settings}
@@ -81,6 +81,31 @@ describe('Toolbar', () => {
     await userEvent.click(screen.getByRole('button', { name: /^shape/i }))
     await userEvent.click(screen.getByRole('button', { name: /circle/i }))
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'shape', shape: 'ellipse' }))
+  })
+
+  it('fills rectangles and circles when Fill is on, and says lines have none', async () => {
+    const spy = vi.fn()
+    render(<Harness spy={spy} />)
+    await userEvent.click(screen.getByRole('button', { name: /^shape/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^shape/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^filled$/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ shapeFill: true }))
+    expect(screen.getByRole('button', { name: /^filled$/i })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /^line$/i }))
+    expect(screen.getByRole('button', { name: /^filled$/i })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: /^rectangle$/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^outline$/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ shapeFill: false }))
+  })
+
+  it('tells how to snap pen strokes into shapes, once snapping is on', async () => {
+    const { unmount } = render(<Harness />)
+    await userEvent.click(screen.getByRole('button', { name: /^pen/i }))
+    expect(screen.queryByText(/hold the pen still/i)).not.toBeInTheDocument()
+    unmount()
+    render(<Harness initial={{ snapShapes: true }} />)
+    await userEvent.click(screen.getByRole('button', { name: /^pen/i }))
+    expect(screen.getByText(/hold the pen still/i)).toBeInTheDocument()
   })
 
   it('chooses a stamp, its color and size', async () => {

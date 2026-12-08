@@ -70,7 +70,7 @@ export function drawFill(ctx: CanvasRenderingContext2D, f: Pick<Fill, 'tool' | '
   ctx.fill('evenodd')
 }
 
-export function drawShape(ctx: CanvasRenderingContext2D, s: Pick<Shape, 'shape' | 'color' | 'size' | 'x1' | 'y1' | 'x2' | 'y2'>) {
+export function drawShape(ctx: CanvasRenderingContext2D, s: Pick<Shape, 'shape' | 'color' | 'size' | 'x1' | 'y1' | 'x2' | 'y2' | 'filled'>) {
   ctx.globalCompositeOperation = 'source-over'
   ctx.globalAlpha = 1
   ctx.strokeStyle = s.color
@@ -83,11 +83,19 @@ export function drawShape(ctx: CanvasRenderingContext2D, s: Pick<Shape, 'shape' 
   const h = Math.abs(s.y2 - s.y1)
   switch (s.shape) {
     case 'rect':
+      if (s.filled) {
+        ctx.fillStyle = s.color
+        ctx.fillRect(x, y, w, h)
+      }
       ctx.strokeRect(x, y, w, h)
       return
     case 'ellipse':
       ctx.beginPath()
       ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2)
+      if (s.filled) {
+        ctx.fillStyle = s.color
+        ctx.fill()
+      }
       ctx.stroke()
       return
     case 'line':

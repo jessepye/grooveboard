@@ -4,12 +4,13 @@
 // selection, open panels).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, type Background } from '@grooveboard/shared'
+import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, pageItems, type Background } from '@grooveboard/shared'
 import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { BoardsDrawer } from './BoardsDrawer'
+import { HelpModal } from './HelpModal'
 import { RoomFull, Toast } from './Notices'
 import { PageNav, ZoomControl } from './PageControls'
 import { TOOLS } from './constants'
@@ -43,6 +44,7 @@ function loadToolSettings(): ToolSettings {
         colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors },
         stickyColor: STICKY_COLORS.some(c => c.value === saved.stickyColor) ? saved.stickyColor! : DEFAULT_SETTINGS.stickyColor,
         stamp: STAMP_KINDS.includes(saved.stamp!) ? saved.stamp! : DEFAULT_SETTINGS.stamp,
+        shapeFill: saved.shapeFill === true,
         sizes: { ...DEFAULT_SETTINGS.sizes, ...saved.sizes },
       }
     }
@@ -56,10 +58,13 @@ const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
 
 export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenBoard, onNewBoard }: WhiteboardProps) {
-  const [settings, setSettings] = useState(loadToolSettings)
+  const [toolSettings, setSettings] = useState(loadToolSettings)
+  // Shape snapping is a setting of yours (Settings), not of the toolbar.
+  const settings = { ...toolSettings, snapShapes: prefs.snapShapes }
   const [pageWanted, setPage] = useState(0)
-  const [selected, setSelected] = useState<string | null>(null)
-  const [panel, setPanel] = useState<'share' | 'settings' | 'boards' | null>(null)
+  const [selection, setSelection] = useState<string[]>([])
+  const [following, setFollowing] = useState<string | null>(null)
+  const [panel, setPanel] = useState<'share' | 'settings' | 'boards' | 'help' | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const { board, status } = snapshot
   const pages = Math.max(1, board.meta.pages)
@@ -69,11 +74,11 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(toolSettings))
     } catch {
       // ignore
     }
-  }, [settings])
+  }, [toolSettings])
 
   // Remember this board in the drawer, with its current title.
   useEffect(() => {
@@ -84,20 +89,39 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
     document.title = `${boardTitle(board.meta.title, boardId)} · GrooveBoard`
   }, [board.meta.title, boardId])
 
+  /** Changing page yourself stops following someone. */
   const goToPage = useCallback((p: number) => {
+    setFollowing(null)
     setPage(Math.max(0, Math.min(pages - 1, p)))
-    setSelected(null)
+    setSelection([])
+  }, [pages])
+
+  // Others can follow you: tell them which page you're on. Your cursor stays behind.
+  useEffect(() => {
+    session.setPage(page)
     session.cursorGone()
-  }, [pages, session])
+  }, [session, page])
+
+  // Following someone: go where they go (once that page exists here too). Once they
+  // leave, you're not following anyone.
+  const leader = following ? snapshot.peers.find(p => p.id === following) : undefined
+  const leaderPage = leader?.page !== undefined && leader.page < pages ? leader.page : null
+  const [followedTo, setFollowedTo] = useState<number | null>(null)
+  if (leaderPage !== followedTo) {
+    setFollowedTo(leaderPage)
+    if (leaderPage !== null && leaderPage !== page) {
+      setPage(leaderPage)
+      setSelection([])
+    }
+  }
 
   const setTool = useCallback((tool: Tool) => setSettings(s => ({ ...s, tool })), [])
 
   const deleteSelected = useCallback(() => {
-    if (!selected) return
-    const found = session.find(selected)
-    if (found) session.remove(found.page, [selected])
-    setSelected(null)
-  }, [selected, session])
+    if (!selection.length) return
+    session.remove(page, selection)
+    setSelection([])
+  }, [selection, session, page])
 
   // Keyboard shortcuts.
   useEffect(() => {
@@ -112,15 +136,22 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
       } else if (mod && key === 'y') {
         e.preventDefault()
         session.redo()
+      } else if (mod && key === 'a') {
+        // Select everything on the page, with the move tool.
+        e.preventDefault()
+        setSettings(s => ({ ...s, tool: 'select' }))
+        setSelection(pageItems(session.getSnapshot().board, page).map(i => i.id))
       } else if (mod || e.altKey) {
         return
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
-        if (selected) {
+        if (selection.length) {
           e.preventDefault()
           deleteSelected()
         }
       } else if (e.key === 'Escape') {
-        setSelected(null)
+        setSelection([])
+      } else if (e.key === '?') {
+        setPanel('help')
       } else if (e.key === 'PageDown') {
         goToPage(page + 1)
       } else if (e.key === 'PageUp') {
@@ -132,7 +163,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [panel, session, selected, deleteSelected, goToPage, page, setTool])
+  }, [panel, session, selection, deleteSelected, goToPage, page, setTool])
 
   const closePanel = useCallback(() => setPanel(null), [])
 
@@ -142,7 +173,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
         className="gb-canvas-wrap"
         ref={wrapRef}
         onPointerDown={e => {
-          if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('gb-canvas-mat')) setSelected(null)
+          if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('gb-canvas-mat')) setSelection([])
         }}
       >
         <div
@@ -157,8 +188,8 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
             settings={settings}
             background={board.meta.background}
             showCursors={prefs.showCursors}
-            selected={selected}
-            onSelect={setSelected}
+            selection={selection}
+            onSelect={setSelection}
             scrollRef={wrapRef}
           />
         </div>
@@ -176,21 +207,32 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
         onRedo={() => session.redo()}
         me={prefs}
         peers={snapshot.peers}
+        following={leader ? following : null}
+        onFollow={id => setFollowing(f => (f === id ? null : id))}
         onBoards={() => setPanel('boards')}
         onShare={() => setPanel('share')}
         onSettings={() => setPanel('settings')}
+        onHelp={() => setPanel('help')}
       />
+
+      {leader && (
+        <div className="gb-follow-banner gb-panel" role="status" style={{ borderColor: leader.color }}>
+          <span className="gb-dot" style={{ background: leader.color }} />
+          Following {leader.name}
+          <button className="gb-btn gb-btn-small" onClick={() => setFollowing(null)}>Stop</button>
+        </div>
+      )}
 
       <Toolbar
         settings={settings}
         onChange={next => {
-          if (next.tool !== settings.tool) setSelected(null)
+          if (next.tool !== settings.tool) setSelection([])
           setSettings(next)
         }}
         position={prefs.toolbar}
         onClearPage={() => {
           session.clear(page)
-          setSelected(null)
+          setSelection([])
         }}
       />
 
@@ -201,8 +243,9 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
         onAdd={() => {
           if (pages >= LIMITS.maxPages) return
           session.setMeta({ pages: pages + 1 })
+          setFollowing(null)
           setPage(pages)
-          setSelected(null)
+          setSelection([])
         }}
       />
       <ZoomControl scale={scale} fit={zoom.fit} fitted={zoom.fitted} onFit={zoom.toFit} onZoom={s => zoom.zoomTo(s)} />
@@ -219,6 +262,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
           onClose={closePanel}
         />
       )}
+      {panel === 'help' && <HelpModal onClose={closePanel} />}
       {panel === 'boards' && (
         <BoardsDrawer
           currentId={boardId}
