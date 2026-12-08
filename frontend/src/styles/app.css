@@ -103,7 +103,7 @@ button:disabled { cursor: default; }
 .gb-page.bg-lines { background-image: linear-gradient(to bottom, transparent 31px, var(--gb-line) 32px); background-size: 100% 32px; }
 .gb-page canvas { position: absolute; left: 0; top: 0; }
 .gb-page canvas.gb-overlay { pointer-events: none; }
-.gb-page.tool-pen, .gb-page.tool-highlighter, .gb-page.tool-shape { cursor: crosshair; }
+.gb-page.tool-pen, .gb-page.tool-highlighter, .gb-page.tool-shape, .gb-page.tool-stamp { cursor: crosshair; }
 .gb-page.tool-eraser { cursor: cell; }
 .gb-page.tool-sticky, .gb-page.tool-text { cursor: copy; }
 .gb-page.tool-laser { cursor: pointer; }

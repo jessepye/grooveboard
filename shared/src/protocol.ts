@@ -22,7 +22,7 @@ import { LIMITS } from './limits'
 import { isFriendlyName, isPeerColor } from './names'
 import { isItemId } from './ids'
 import {
-  BACKGROUNDS, INK_TOOLS, PAGE_HEIGHT, PAGE_WIDTH, SHAPE_KINDS,
+  BACKGROUNDS, INK_TOOLS, PAGE_HEIGHT, PAGE_WIDTH, SHAPE_KINDS, STAMP_KINDS,
   type BoardMeta, type Item, type LiveInk, type PagedItem, type Peer,
 } from './model'
 
@@ -151,6 +151,14 @@ export function parseItem(v: unknown, now: number): Item {
         tool: oneOf(o.tool, 'tool', INK_TOOLS),
         color: color(o.color),
         rings: rings(o.rings),
+      }
+    case 'stamp':
+      return {
+        kind: 'stamp', ...base,
+        stamp: oneOf(o.stamp, 'stamp', STAMP_KINDS),
+        color: color(o.color),
+        size: num(o.size, 'size', LIMITS.minStampSize, LIMITS.maxStampSize),
+        x: cx(o.x), y: cy(o.y),
       }
     case 'sticky':
       return {

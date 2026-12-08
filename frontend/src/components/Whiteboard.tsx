@@ -4,7 +4,7 @@
 // selection, open panels).
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, type Background } from '@grooveboard/shared'
+import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STAMP_KINDS, type Background } from '@grooveboard/shared'
 import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
@@ -42,6 +42,7 @@ function loadToolSettings(): ToolSettings {
         tool: TOOLS.some(t => t.id === saved.tool) ? saved.tool! : DEFAULT_SETTINGS.tool,
         colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors },
         stickyColor: STICKY_COLORS.some(c => c.value === saved.stickyColor) ? saved.stickyColor! : DEFAULT_SETTINGS.stickyColor,
+        stamp: STAMP_KINDS.includes(saved.stamp!) ? saved.stamp! : DEFAULT_SETTINGS.stamp,
         sizes: { ...DEFAULT_SETTINGS.sizes, ...saved.sizes },
       }
     }

@@ -83,6 +83,17 @@ describe('Toolbar', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'shape', shape: 'ellipse' }))
   })
 
+  it('chooses a stamp, its color and size', async () => {
+    const spy = vi.fn()
+    render(<Harness spy={spy} />)
+    await userEvent.click(screen.getByRole('button', { name: /^stamp/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^stamp/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^star$/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'stamp', stamp: 'star' }))
+    await userEvent.click(screen.getByRole('button', { name: /mint/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ colors: expect.objectContaining({ stamp: '#5DD0A8' }) }))
+  })
+
   it('asks for a second tap before clearing the page', async () => {
     const onClear = vi.fn()
     render(<Harness onClear={onClear} />)
