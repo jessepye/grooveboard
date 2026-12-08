@@ -24,6 +24,7 @@ import {
   type Item, type LiveInk, type Peer, type ServerMessage,
 } from '@grooveboard/shared'
 import { History } from '../lib/history'
+import { LASER_FADE_MS } from '../drawing/render'
 
 export interface SocketLike {
   readyState: number
@@ -344,10 +345,12 @@ export class BoardSession {
   }
 
   private sweepLive() {
-    const cutoff = Date.now() - LIVE_STALE_MS
+    const now = Date.now()
+    // A laser trail stays until it has faded out.
+    const fresh = (l: LiveStroke) => now - l.at < (l.tool === 'laser' ? Math.max(LIVE_STALE_MS, LASER_FADE_MS) : LIVE_STALE_MS)
     const entries = Object.entries(this.snap.live)
-    if (entries.some(([, l]) => l.at < cutoff)) {
-      this.set({ live: Object.fromEntries(entries.filter(([, l]) => l.at >= cutoff)) })
+    if (entries.some(([, l]) => !fresh(l))) {
+      this.set({ live: Object.fromEntries(entries.filter(([, l]) => fresh(l))) })
     }
   }
 

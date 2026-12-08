@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Fill, Item, Shape, Stroke } from '@grooveboard/shared'
-import { drawItem, drawItems, drawStroke, laserAlpha, arrowHead } from './render'
+import { drawItem, drawItems, drawLaser, drawStroke, laserAlpha, arrowHead } from './render'
 
 // A fake 2D context that records what was drawn.
 function fakeCtx() {
@@ -109,11 +109,22 @@ describe('drawItems', () => {
 })
 
 describe('laser', () => {
-  it('fades over a second', () => {
+  it('fades over five seconds', () => {
     expect(laserAlpha(0)).toBe(1)
-    expect(laserAlpha(500)).toBeGreaterThan(0)
-    expect(laserAlpha(500)).toBeLessThan(1)
-    expect(laserAlpha(1200)).toBe(0)
+    expect(laserAlpha(2500)).toBeGreaterThan(0)
+    expect(laserAlpha(2500)).toBeLessThan(1)
+    expect(laserAlpha(5200)).toBe(0)
+  })
+
+  it('draws the trail in pieces that meet halfway between points, so faded pieces never overlap', () => {
+    const { ctx, calls } = fakeCtx()
+    drawLaser(ctx, [0, 0, 10, 0, 20, 0], [0, 0, 0], 0)
+    expect(calls).toContain('lineCap=butt')
+    expect(calls).not.toContain('lineCap=round')
+    const strokes = calls.filter(c => c === 'stroke()')
+    expect(strokes).toHaveLength(3)
+    expect(calls).toContain('moveTo(5,0)')
+    expect(calls).toContain('moveTo(15,0)')
   })
 })
 

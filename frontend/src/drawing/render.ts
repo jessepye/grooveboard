@@ -4,7 +4,7 @@
 import { byDrawingOrder, type Fill, type Item, type Shape, type Stroke } from '@grooveboard/shared'
 
 export const HIGHLIGHTER_ALPHA = 0.35
-export const LASER_FADE_MS = 1000
+export const LASER_FADE_MS = 5000
 export const LASER_COLOR = '#F25B3A'
 
 export function drawItems(ctx: CanvasRenderingContext2D, items: Item[]) {
@@ -114,22 +114,30 @@ export function laserAlpha(age: number) {
   return Math.max(0, 1 - age / LASER_FADE_MS)
 }
 
-/** A laser trail: each segment fades with its age. */
+/** A laser trail that fades point by point. Each point gets its own piece of the
+ * line, running from halfway back to the previous point to halfway on to the next,
+ * with flat ends: pieces meet edge to edge, so see-through pieces never overlap
+ * (overlapping round ends showed as bright dots at every point). */
 export function drawLaser(ctx: CanvasRenderingContext2D, pts: number[], times: number[], now: number, color = LASER_COLOR, size = 6) {
   ctx.globalCompositeOperation = 'source-over'
-  ctx.lineCap = 'round'
+  ctx.lineCap = 'butt'
   ctx.lineJoin = 'round'
   ctx.strokeStyle = color
   ctx.shadowColor = color
   ctx.shadowBlur = 8
   ctx.lineWidth = size
-  for (let i = 0; i + 3 < pts.length; i += 2) {
-    const a = laserAlpha(now - times[(i + 2) / 2])
+  const n = Math.min(times.length, pts.length / 2)
+  const mid = (a: number, b: number): [number, number] => [(pts[a * 2] + pts[b * 2]) / 2, (pts[a * 2 + 1] + pts[b * 2 + 1]) / 2]
+  for (let k = 0; n > 1 && k < n; k++) {
+    const a = laserAlpha(now - times[k])
     if (a <= 0) continue
     ctx.globalAlpha = a
+    const [sx, sy] = k > 0 ? mid(k - 1, k) : [pts[0], pts[1]]
+    const [ex, ey] = k < n - 1 ? mid(k, k + 1) : [pts[k * 2], pts[k * 2 + 1]]
     ctx.beginPath()
-    ctx.moveTo(pts[i], pts[i + 1])
-    ctx.lineTo(pts[i + 2], pts[i + 3])
+    ctx.moveTo(sx, sy)
+    ctx.lineTo(pts[k * 2], pts[k * 2 + 1])
+    ctx.lineTo(ex, ey)
     ctx.stroke()
   }
   const last = times.length - 1

@@ -297,6 +297,16 @@ describe('BoardSession', () => {
     expect(s.cursors.p1).toBeUndefined()
   })
 
+  it('keeps someone’s laser trail until it has faded, and drops other stale ink sooner', () => {
+    join([{ id: 'p1', name: 'Brave Otter', color: '#4FB3E8' }])
+    sock().receive({ type: 'live', from: 'p1', page: 0, ink: { id: 'laser01', tool: 'laser', color: '#F25B3A', size: 6, pts: [1, 1] } })
+    sock().receive({ type: 'live', from: 'p1', page: 0, ink: { id: 'ink0001', tool: 'pen', color: '#000000', size: 4, pts: [1, 1] } })
+    vi.advanceTimersByTime(4000)
+    expect(Object.values(session.getSnapshot().live).map(l => l.tool)).toEqual(['laser'])
+    vi.advanceTimersByTime(2000)
+    expect(session.getSnapshot().live).toEqual({})
+  })
+
   it('pings now and then so API Gateway keeps the connection open', () => {
     join()
     vi.advanceTimersByTime(5 * 60_000 + 10)
