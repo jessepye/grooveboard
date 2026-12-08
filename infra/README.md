@@ -16,20 +16,21 @@ Nothing runs while nobody uses it: the bill follows use (see "What it costs").
 
 ## Deploy from GitHub (one-time setup)
 
-1. **Make the deploy role.** In AWS CloudShell (`us-east-1`), signed in as an admin:
+1. **Make the deploy role.** Signed in to AWS as an admin, either from `infra/` in a clone
+   of this repository (with the AWS CLI), or in AWS CloudShell after fetching the file:
+   `curl -fsSO https://raw.githubusercontent.com/jessepye/grooveboard/main/infra/github-deploy-role.yaml`.
 
    ```sh
-   curl -sO https://raw.githubusercontent.com/jessepye/grooveboard/main/infra/github-deploy-role.yaml
    # An account has only one GitHub sign-in provider; another project (wnit) may have made it.
    P=$(aws iam list-open-id-connect-providers --output text | grep -q token.actions.githubusercontent.com && echo false || echo true)
-   aws cloudformation deploy --template-file github-deploy-role.yaml --stack-name grooveboard-github-deploy \
-     --capabilities CAPABILITY_NAMED_IAM --parameter-overrides CreateGitHubProvider=$P
-   aws cloudformation describe-stacks --stack-name grooveboard-github-deploy \
+   aws cloudformation deploy --region us-east-1 --template-file github-deploy-role.yaml \
+     --stack-name grooveboard-github-deploy --capabilities CAPABILITY_NAMED_IAM \
+     --parameter-overrides CreateGitHubProvider=$P
+   aws cloudformation describe-stacks --region us-east-1 --stack-name grooveboard-github-deploy \
      --query "Stacks[0].Outputs[0].OutputValue" --output text
    ```
 
-   The role trusts only workflow runs on `main` of `jessepye/grooveboard`. (Before this
-   branch is merged, fetch the file from the branch instead of `main`.)
+   The role trusts only workflow runs on `main` of `jessepye/grooveboard`.
 
 2. **Add the repository secrets** (Settings → Secrets and variables → Actions → Secrets):
    - `AWS_DEPLOY_ROLE_ARN`: the ARN printed above. A secret, not a variable: the account

@@ -10,7 +10,7 @@ Task tracking for the current milestone. The plan behind it (phases, decisions) 
 
 The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 
-- [ ] Create the deploy role stack (`infra/github-deploy-role.yaml`) in CloudShell
+- [ ] Create the deploy role stack (`infra/github-deploy-role.yaml`), from a clone or CloudShell
 - [ ] Repository secrets: `AWS_DEPLOY_ROLE_ARN`, and optionally `NOTIFY_EMAIL`
 - [ ] Check `grooveboard.online`, `www` and `ws` have no DNS records yet
 - [ ] Merge to `main`; watch Actions → Deploy
