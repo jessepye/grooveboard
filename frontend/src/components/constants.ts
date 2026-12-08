@@ -25,14 +25,6 @@ export const TOOLS: { id: Tool; label: string; key: string }[] = [
 ]
 
 
-export type Zoom = 'fit' | '100' | '150'
-export const ZOOMS: { id: Zoom; label: string; scale?: number }[] = [
-  { id: 'fit', label: 'Fit' },
-  { id: '100', label: '100%', scale: 1 },
-  { id: '150', label: '150%', scale: 1.5 },
-]
-
-
 export function timeAgo(at: number, now = Date.now()) {
   const s = Math.max(0, (now - at) / 1000)
   if (s < 60) return 'just now'
