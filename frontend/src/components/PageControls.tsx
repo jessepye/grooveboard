@@ -1,9 +1,8 @@
-// Page tabs and the three zoom levels (from the prototype: no pinch, no wheel zoom,
-// just labelled choices).
+// Page tabs, and zoom: a Fit button and a slider from fit to 200%.
 
 import { LIMITS } from '@grooveboard/shared'
 import { Icon } from './Icon'
-import { ZOOMS, type Zoom } from './constants'
+import { MAX_ZOOM } from '../lib/zoom'
 
 interface PageNavProps {
   pages: number
@@ -34,14 +33,34 @@ export function PageNav({ pages, current, onChange, onAdd }: PageNavProps) {
   )
 }
 
-export function ZoomControl({ value, onChange }: { value: Zoom; onChange(z: Zoom): void }) {
+interface ZoomControlProps {
+  /** The zoom now. */
+  scale: number
+  /** The zoom that fits the page: as far out as it goes. */
+  fit: number
+  /** Whether the page is at fit (and stays fitted as the window changes). */
+  fitted: boolean
+  onFit(): void
+  onZoom(scale: number): void
+}
+
+export function ZoomControl({ scale, fit, fitted, onFit, onZoom }: ZoomControlProps) {
   return (
     <div className="gb-panel gb-zoom" role="group" aria-label="Zoom">
-      {ZOOMS.map(z => (
-        <button key={z.id} aria-pressed={value === z.id} onClick={() => onChange(z.id)}>
-          {z.label}
-        </button>
-      ))}
+      <button aria-pressed={fitted} onClick={onFit} title="Fit the page on screen">Fit</button>
+      <Icon name="zoomOut" size={14} />
+      <input
+        type="range"
+        aria-label="Zoom"
+        aria-valuetext={`${Math.round(scale * 100)}%`}
+        min={fit}
+        max={Math.max(fit, MAX_ZOOM)}
+        step={0.01}
+        value={scale}
+        disabled={fit >= MAX_ZOOM}
+        onChange={e => onZoom(Number(e.target.value))}
+      />
+      <Icon name="zoomIn" size={14} />
     </div>
   )
 }

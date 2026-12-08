@@ -6,7 +6,7 @@ export type IconName =
   | 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'sticky' | 'shape' | 'stamp' | 'laser'
   | 'undo' | 'redo' | 'share' | 'trash' | 'plus' | 'chevL' | 'chevR' | 'x' | 'copy'
   | 'people' | 'globe' | 'search' | 'menu' | 'settings' | 'shuffle' | 'rect' | 'ellipse'
-  | 'line' | 'arrow' | 'cloudOff' | 'check'
+  | 'line' | 'arrow' | 'cloudOff' | 'check' | 'zoomIn' | 'zoomOut'
 
 const PATHS: Record<IconName, ReactNode> = {
   select: <path d="M5 3l4 16 3-7 7-3z" />,
@@ -39,6 +39,8 @@ const PATHS: Record<IconName, ReactNode> = {
   arrow: <><path d="M5 19L19 5" /><path d="M10 5h9v9" /></>,
   cloudOff: <><path d="M7 18h10a4 4 0 0 0 .7-7.9A6 6 0 0 0 6.3 9.1 4.5 4.5 0 0 0 7 18z" /><path d="M4 4l16 16" /></>,
   check: <path d="M5 12l5 5 9-10" />,
+  zoomIn: <><circle cx="11" cy="11" r="6" /><path d="M16 16l5 5M8.5 11h5M11 8.5v5" /></>,
+  zoomOut: <><circle cx="11" cy="11" r="6" /><path d="M16 16l5 5M8.5 11h5" /></>,
 }
 
 interface IconProps {

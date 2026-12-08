@@ -3,8 +3,8 @@
 // BoardSession; this component holds only what's local to you (tool, page, zoom,
 // selection, open panels).
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STAMP_KINDS, type Background } from '@grooveboard/shared'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { LIMITS, STAMP_KINDS, type Background } from '@grooveboard/shared'
 import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
@@ -12,12 +12,13 @@ import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { BoardsDrawer } from './BoardsDrawer'
 import { RoomFull, Toast } from './Notices'
 import { PageNav, ZoomControl } from './PageControls'
-import { TOOLS, ZOOMS, type Zoom } from './constants'
+import { TOOLS } from './constants'
 import { PageSurface } from './PageSurface'
 import { SettingsModal } from './SettingsModal'
 import { ShareModal } from './ShareModal'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
+import { useZoom } from './useZoom'
 
 interface WhiteboardProps {
   boardId: string
@@ -30,7 +31,6 @@ interface WhiteboardProps {
 }
 
 const SETTINGS_KEY = 'grooveboard:tools'
-const MAT_PADDING = 72
 
 function loadToolSettings(): ToolSettings {
   try {
@@ -58,15 +58,14 @@ const isTyping = (el: EventTarget | null) =>
 export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenBoard, onNewBoard }: WhiteboardProps) {
   const [settings, setSettings] = useState(loadToolSettings)
   const [pageWanted, setPage] = useState(0)
-  const [zoom, setZoom] = useState<Zoom>('fit')
-  const [fitScale, setFitScale] = useState(1)
   const [selected, setSelected] = useState<string | null>(null)
   const [panel, setPanel] = useState<'share' | 'settings' | 'boards' | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const { board, status } = snapshot
   const pages = Math.max(1, board.meta.pages)
   const page = Math.min(pageWanted, pages - 1)
-  const scale = zoom === 'fit' ? fitScale : ZOOMS.find(z => z.id === zoom)!.scale!
+  const zoom = useZoom(wrapRef, prefs.toolbar)
+  const { scale, insets } = zoom
 
   useEffect(() => {
     try {
@@ -75,26 +74,6 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
       // ignore
     }
   }, [settings])
-
-  // Fit the page in the window, before paint, so it never flashes at the wrong size.
-  useLayoutEffect(() => {
-    const wrap = wrapRef.current
-    if (!wrap) return
-    const compute = () => {
-      const r = wrap.getBoundingClientRect()
-      if (!r.width || !r.height) return
-      const s = Math.min((r.width - 2 * MAT_PADDING) / PAGE_WIDTH, (r.height - 2 * MAT_PADDING) / PAGE_HEIGHT)
-      setFitScale(Math.max(0.2, Math.min(1.5, s)))
-    }
-    compute()
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(compute) : null
-    ro?.observe(wrap)
-    window.addEventListener('resize', compute)
-    return () => {
-      ro?.disconnect()
-      window.removeEventListener('resize', compute)
-    }
-  }, [])
 
   // Remember this board in the drawer, with its current title.
   useEffect(() => {
@@ -166,7 +145,10 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
           if (e.target === e.currentTarget || (e.target as HTMLElement).classList.contains('gb-canvas-mat')) setSelected(null)
         }}
       >
-        <div className="gb-canvas-mat" style={{ padding: MAT_PADDING }}>
+        <div
+          className="gb-canvas-mat"
+          style={{ paddingLeft: insets.left, paddingTop: insets.top, paddingRight: insets.right, paddingBottom: insets.bottom }}
+        >
           <PageSurface
             session={session}
             snapshot={snapshot}
@@ -222,7 +204,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
           setSelected(null)
         }}
       />
-      <ZoomControl value={zoom} onChange={setZoom} />
+      <ZoomControl scale={scale} fit={zoom.fit} fitted={zoom.fitted} onFit={zoom.toFit} onZoom={s => zoom.zoomTo(s)} />
 
       {snapshot.notice && <Toast notice={snapshot.notice} onDismiss={() => session.dismissNotice()} />}
 

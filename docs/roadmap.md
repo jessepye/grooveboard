@@ -13,7 +13,7 @@ How this file works: the current milestone is planned in detail, the rest of the
 **Done when:** two anonymous users on different networks open the same board URL at `grooveboard.online` and see each other's work live, and the board survives a refresh.
 
 Built in December 2026, as a rewrite on a serverless design (`docs/architecture.md`):
-- The whole prototype as a typed, tested React app: pen, highlighter, pixel and whole-stroke eraser, shapes, sticky notes, text, laser pointer, move tool, pages, zoom presets (fit, 100%, 150%), live cursors, themes, toolbar positions, share link, boards drawer, touch and stylus input
+- The whole prototype as a typed, tested React app: pen, highlighter, pixel and whole-stroke eraser, shapes, sticky notes, text, laser pointer, move tool, pages, zoom (fit to 200%: slider, pinch), live cursors, themes, toolbar positions, share link, boards drawer, touch and stylus input
 - Realtime service: API Gateway WebSocket API + one Lambda function + DynamoDB, with validation, rate limits, board caps, a kill switch and a cost breaker
 - Per-item sync with per-person undo; offline changes kept and sent on reconnect
 - 30-day retention through DynamoDB TTL

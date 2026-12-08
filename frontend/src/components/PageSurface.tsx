@@ -2,8 +2,8 @@
 // above), sticky notes and text on top, and other people's cursors.
 //
 // Pointer input becomes gestures (drawing/gestures.ts). Touch: one finger draws, two
-// fingers scroll; once a pen (stylus) has been used, fingers only scroll, so a palm
-// resting on the screen doesn't draw.
+// fingers pinch-zoom and pan (useZoom); once a pen (stylus) has been used, fingers
+// only scroll, so a palm resting on the screen doesn't draw.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type RefObject } from 'react'
 import {
@@ -231,11 +231,13 @@ export function PageSurface(props: PageSurfaceProps) {
     if (e.pointerType === 'touch' && touches.current.has(e.pointerId)) {
       const prev = touches.current.get(e.pointerId)!
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-      if (panning() && scrollRef.current) {
-        // Each finger moves the page by its share of the movement.
-        const n = touches.current.size
-        scrollRef.current.scrollLeft -= (e.clientX - prev.x) / n
-        scrollRef.current.scrollTop -= (e.clientY - prev.y) / n
+      if (panning()) {
+        // Two fingers pinch and pan (useZoom, on the board); one finger after a stylus
+        // scrolls here.
+        if (touches.current.size === 1 && scrollRef.current) {
+          scrollRef.current.scrollLeft -= e.clientX - prev.x
+          scrollRef.current.scrollTop -= e.clientY - prev.y
+        }
         return
       }
     }
