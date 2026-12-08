@@ -67,6 +67,19 @@ describe('parseClientMessage', () => {
     expect(parse({ type: 'add', page: 2, items: [shape, text] })).toEqual({ ok: true, msg: { type: 'add', page: 2, items: [shape, text] } })
   })
 
+  it('accepts stamps, keeping only known fields', () => {
+    const stamp = { kind: 'stamp', id: 'stamp0000001', t: NOW, u: NOW, stamp: 'star', color: '#FFB23F', size: 40, rot: -45, x: 200, y: 300 }
+    expect(parse({ type: 'add', page: 0, items: [{ ...stamp, extra: 1 }] })).toEqual({ ok: true, msg: { type: 'add', page: 0, items: [stamp] } })
+  })
+
+  it('rejects stamps of an unknown kind, size or turn', () => {
+    const stamp = { kind: 'stamp', id: 'stamp0000001', t: NOW, u: NOW, stamp: 'star', color: '#FFB23F', size: 40, rot: 0, x: 200, y: 300 }
+    expect(parse({ type: 'add', page: 0, items: [{ ...stamp, stamp: 'skull' }] }).ok).toBe(false)
+    expect(parse({ type: 'add', page: 0, items: [{ ...stamp, size: LIMITS.maxStampSize + 1 }] }).ok).toBe(false)
+    expect(parse({ type: 'add', page: 0, items: [{ ...stamp, size: LIMITS.minStampSize - 1 }] }).ok).toBe(false)
+    expect(parse({ type: 'add', page: 0, items: [{ ...stamp, rot: 181 }] }).ok).toBe(false)
+  })
+
   it('accepts a one-point stroke (a dot)', () => {
     expect(parse({ type: 'add', page: 0, items: [stroke({ pts: [5, 5] })] }).ok).toBe(true)
   })

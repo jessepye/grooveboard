@@ -1,4 +1,4 @@
-// The pixel eraser: cutting what a rub covers out of strokes, shapes and fills.
+// The pixel eraser: cutting what a rub covers out of strokes, shapes, stamps and fills.
 //
 // An item the rub touches is turned into its outline (the area the pen covered), the
 // rub's area is taken out of it, and what is left becomes one fill per separate piece.
@@ -13,9 +13,10 @@ import {
   areaPaths, booleanOpWithPolyTree, getBoundsPaths, inflatePaths, simplifyPaths,
   type Path64, type Paths64, type PolyPath64, type Rect64,
 } from 'clipper2-ts'
-import { LIMITS, type Fill, type InkTool, type Item, type Shape, type Stroke } from '@grooveboard/shared'
+import { LIMITS, type Fill, type InkTool, type Item, type Shape, type Stamp, type Stroke } from '@grooveboard/shared'
 import { shapeSegments } from '../lib/geometry'
 import { arrowHead } from './render'
+import { stampRings } from './stamps'
 
 const SCALE = 10
 /** How far a curve may stray from a true arc or curve: a fifth of a logical pixel. */
@@ -37,7 +38,7 @@ export function prepareRub(pts: number[], size: number): Rub {
 /** What is left of `item` after `rub`: null if the rub missed it (or it can't be cut),
  * otherwise the pieces, which take its place (none if it was rubbed out completely). */
 export function cutItem(item: Item, rub: Rub, newId: () => string, u: number): Fill[] | null {
-  if (item.kind !== 'stroke' && item.kind !== 'shape' && item.kind !== 'fill') return null
+  if (item.kind !== 'stroke' && item.kind !== 'shape' && item.kind !== 'fill' && item.kind !== 'stamp') return null
   const shape = outlineOf(item)
   if (!overlaps(getBoundsPaths(shape), rub.bounds)) return null
   const tree = new PolyTree64()
@@ -47,7 +48,7 @@ export function cutItem(item: Item, rub: Rub, newId: () => string, u: number): F
   const after = left.reduce((sum, p) => sum + Math.abs(areaPaths(p)), 0)
   if (before - after < MIN_PIECE_AREA * SCALE * SCALE * 0.01) return null
 
-  const tool: InkTool = item.kind === 'shape' ? 'pen' : item.tool
+  const tool: InkTool = item.kind === 'shape' || item.kind === 'stamp' ? 'pen' : item.tool
   const pieces: Fill[] = []
   for (const piece of left) {
     if (Math.abs(areaPaths(piece)) < MIN_PIECE_AREA * SCALE * SCALE) continue
@@ -60,10 +61,12 @@ export function cutItem(item: Item, rub: Rub, newId: () => string, u: number): F
 // ─── outlines ────────────────────────────────────────────────────────────────
 
 /** The area an item covers, as Clipper paths. */
-export function outlineOf(item: Stroke | Shape | Fill): Paths64 {
+export function outlineOf(item: Stroke | Shape | Fill | Stamp): Paths64 {
   switch (item.kind) {
     case 'fill':
       return item.rings.map(r => toPath(r))
+    case 'stamp':
+      return stampRings(item).map(r => toPath(r))
     case 'stroke':
       return widen([centerline(item.pts, true)], item.size, EndType.Round)
     case 'shape':

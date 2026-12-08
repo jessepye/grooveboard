@@ -16,9 +16,11 @@ export const PAGE_HEIGHT = 850
 export type InkTool = 'pen' | 'highlighter'
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow'
 export type Background = 'blank' | 'dots' | 'grid' | 'lines'
+export type StampKind = 'check' | 'x' | 'star' | 'heart' | 'dot' | 'arrow'
 
 export const INK_TOOLS: readonly InkTool[] = ['pen', 'highlighter']
 export const SHAPE_KINDS: readonly ShapeKind[] = ['rect', 'ellipse', 'line', 'arrow']
+export const STAMP_KINDS: readonly StampKind[] = ['check', 'x', 'star', 'heart', 'dot', 'arrow']
 export const BACKGROUNDS: readonly Background[] = ['blank', 'dots', 'grid', 'lines']
 
 interface ItemBase {
@@ -83,7 +85,22 @@ export interface TextBox extends ItemBase {
   text: string
 }
 
-export type Item = Stroke | Shape | Fill | Sticky | TextBox
+/** A ready-made mark (a check, a star, an arrow…) put down with one tap. Drawn as a
+ * filled outline, so the pixel eraser cuts it like ink. */
+export interface Stamp extends ItemBase {
+  kind: 'stamp'
+  stamp: StampKind
+  color: string
+  /** Its middle. */
+  x: number
+  y: number
+  /** Width of the box it fits in, in logical px. */
+  size: number
+  /** Turn in degrees, clockwise on screen; 0 is upright (an arrow points right). */
+  rot: number
+}
+
+export type Item = Stroke | Shape | Fill | Sticky | TextBox | Stamp
 export type ItemKind = Item['kind']
 
 /** An item together with the page it lives on. */

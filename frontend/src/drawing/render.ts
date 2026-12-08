@@ -1,7 +1,8 @@
-// Drawing ink and shapes on a canvas 2D context. Stickies and text boxes are HTML on
+// Drawing ink, shapes and stamps on a canvas 2D context. Stickies and text boxes are HTML on
 // top of the canvas, so they are not drawn here.
 
-import { byDrawingOrder, type Fill, type Item, type Shape, type Stroke } from '@grooveboard/shared'
+import { byDrawingOrder, type Fill, type Item, type Shape, type Stamp, type Stroke } from '@grooveboard/shared'
+import { stampRings } from './stamps'
 
 export const HIGHLIGHTER_ALPHA = 0.35
 export const LASER_FADE_MS = 5000
@@ -19,6 +20,11 @@ export function drawItem(ctx: CanvasRenderingContext2D, item: Item) {
   if (item.kind === 'stroke') drawStroke(ctx, item)
   else if (item.kind === 'shape') drawShape(ctx, item)
   else if (item.kind === 'fill') drawFill(ctx, item)
+  else if (item.kind === 'stamp') drawStamp(ctx, item)
+}
+
+export function drawStamp(ctx: CanvasRenderingContext2D, s: Pick<Stamp, 'stamp' | 'color' | 'x' | 'y' | 'size' | 'rot'>) {
+  drawFill(ctx, { tool: 'pen', color: s.color, rings: stampRings(s) })
 }
 
 /** A stroke, or a pixel-eraser rub in progress (which cuts through what is beneath it). */
