@@ -1,7 +1,7 @@
 // The board's zoom: fits the page in the space the floating toolbar and bars leave
 // free, zooms from there up to 200% with the slider, a pinch, or Ctrl+wheel (a
 // trackpad pinch), and pans with two fingers, or one finger off the page. Zoomed in, the
-// page can be panned until half the board is margin.
+// page can be panned until a quarter of the board is margin.
 //
 // The same spot on the page stays under the fingers (or the pointer) while zooming.
 
@@ -22,7 +22,7 @@ export interface ZoomState {
   /** How much of each edge the floating controls cover. */
   insets: Insets
   /** The space around the page: room for the controls, and once zoomed in, room to
-   * pan the page until half the board is margin. */
+   * pan the page until a quarter of the board is margin. */
   padding: Insets
   /** Zooms to `scale`, keeping the middle of the board (or `at`, on screen) in place. */
   zoomTo(scale: number, at?: Point): void

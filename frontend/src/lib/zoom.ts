@@ -65,10 +65,10 @@ export function anchorScroll(scroll: number, pageEdge: number, pagePt: number, s
 }
 
 /** How much of the board may be margin when a zoomed-in page is panned to an edge. */
-export const PAN_MARGIN = 0.5
+export const PAN_MARGIN = 0.25
 
 /** The space around the page: at fit, just room for the floating controls; zoomed in,
- * enough that the page can be panned until half the board (`width`×`height`) is
+ * enough that the page can be panned until a quarter of the board (`width`×`height`) is
  * margin, so its edges don't feel pinned to the screen's. */
 export function panPadding(insets: Insets, width: number, height: number, zoomed: boolean): Insets {
   if (!zoomed) return insets

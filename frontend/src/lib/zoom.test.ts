@@ -87,11 +87,11 @@ describe('panPadding', () => {
     expect(panPadding(insets, 400, 800, false)).toEqual(insets)
   })
 
-  it('lets a zoomed-in page be panned until half the board is margin', () => {
-    expect(panPadding(insets, 400, 800, true)).toEqual({ left: 200, right: 200, top: 400, bottom: 400 })
+  it('lets a zoomed-in page be panned until a quarter of the board is margin', () => {
+    expect(panPadding(insets, 400, 800, true)).toEqual({ left: 100, right: 100, top: 200, bottom: 200 })
   })
 
   it('never leaves less room than the controls need', () => {
-    expect(panPadding({ left: 300, right: 10, top: 10, bottom: 10 }, 400, 800, true)).toMatchObject({ left: 300, right: 200 })
+    expect(panPadding({ left: 300, right: 10, top: 10, bottom: 10 }, 400, 800, true)).toMatchObject({ left: 300, right: 100 })
   })
 })
