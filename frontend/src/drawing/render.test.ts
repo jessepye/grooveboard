@@ -116,6 +116,16 @@ describe('laser', () => {
     expect(laserAlpha(5200)).toBe(0)
   })
 
+  it('stays solid for a moment, fades slowly at first and quickly at the end', () => {
+    expect(laserAlpha(900)).toBe(1)
+    // A quarter of the way into the fade it has barely dimmed…
+    expect(laserAlpha(2000)).toBeGreaterThan(0.95)
+    // …and it loses more in the last second than in the three before.
+    const early = laserAlpha(1000) - laserAlpha(4000)
+    const late = laserAlpha(4000) - laserAlpha(5000)
+    expect(late).toBeGreaterThan(early)
+  })
+
   it('draws the trail in pieces that meet halfway between points, so faded pieces never overlap', () => {
     const { ctx, calls } = fakeCtx()
     drawLaser(ctx, [0, 0, 10, 0, 20, 0], [0, 0, 0], 0)

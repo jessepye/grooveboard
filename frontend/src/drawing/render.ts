@@ -5,6 +5,8 @@ import { byDrawingOrder, type Fill, type Item, type Shape, type Stroke } from '@
 
 export const HIGHLIGHTER_ALPHA = 0.35
 export const LASER_FADE_MS = 5000
+/** How long a laser point stays solid before it starts to fade. */
+export const LASER_HOLD_MS = 1000
 export const LASER_COLOR = '#F25B3A'
 
 export function drawItems(ctx: CanvasRenderingContext2D, items: Item[]) {
@@ -108,10 +110,12 @@ export function arrowHead(x1: number, y1: number, x2: number, y2: number, size: 
   ]
 }
 
-/** How visible a laser point is `age` ms after it was drawn. */
+/** How visible a laser point is `age` ms after it was drawn: solid for
+ * LASER_HOLD_MS, then fading slowly at first and quickly at the end (1 − p³). */
 export function laserAlpha(age: number) {
-  if (age <= 0) return 1
-  return Math.max(0, 1 - age / LASER_FADE_MS)
+  if (age <= LASER_HOLD_MS) return 1
+  const p = (age - LASER_HOLD_MS) / (LASER_FADE_MS - LASER_HOLD_MS)
+  return p >= 1 ? 0 : 1 - p ** 3
 }
 
 /** A laser trail that fades point by point. Each point gets its own piece of the
