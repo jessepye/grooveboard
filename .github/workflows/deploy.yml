@@ -1,0 +1,85 @@
+# Deploys GrooveBoard (infra/deploy.sh: the AWS stack, then the website) after every merge
+# to main, so a merge is a deploy. Also runs by hand: Actions -> Deploy -> Run workflow.
+#
+# Off until the repository secret AWS_DEPLOY_ROLE_ARN is set (Settings -> Secrets and
+# variables -> Actions -> Secrets). That role (infra/github-deploy-role.yaml) only trusts
+# runs on main, so a push to any other branch or a pull request can't deploy. No AWS keys
+# are stored in GitHub. Setup: infra/README.md, "Deploy from GitHub".
+#
+# The repository is public, and so are these logs. The role ARN is a secret (not a
+# variable) and the account ID is masked, so the AWS account ID never shows in them.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'grooveboard-claude-design/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write   # lets the run ask GitHub for the token AWS trades for access
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false   # never stop a deploy halfway; the next one waits
+
+jobs:
+  # A job's `if` can't read secrets, so this job checks whether the role is set.
+  setup:
+    runs-on: ubuntu-latest
+    outputs:
+      ready: ${{ steps.check.outputs.ready }}
+    steps:
+      - id: check
+        env:
+          ROLE: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -n "$ROLE" ]; then
+            echo "ready=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deployed. Deploys are off until the AWS_DEPLOY_ROLE_ARN repository secret is set (infra/README.md, 'Deploy from GitHub')."
+          fi
+
+  deploy:
+    needs: setup
+    if: needs.setup.outputs.ready == 'yes'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45   # the first deploy waits for the certificate and CloudFront
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      - name: Tests
+        run: npm run check
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Install the SAM CLI
+        run: python -m pip install --quiet aws-sam-cli
+
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      - name: Deploy
+        env:
+          NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}   # optional: where the cost breaker writes
+        run: ./infra/deploy.sh
+
+      - name: Addresses
+        run: |
+          aws cloudformation describe-stacks --stack-name grooveboard --region us-east-1 \
+            --query "Stacks[0].Outputs[?OutputKey=='SiteUrl' || OutputKey=='RealtimeUrl'].[OutputKey,OutputValue]" \
+            --output text >> "$GITHUB_STEP_SUMMARY"

@@ -21,3 +21,11 @@ build/
 # Logs
 *.log
 npm-debug.log*
+
+# AWS SAM
+.aws-sam/
+samconfig.toml
+
+# Test output
+test-results/
+playwright-report/

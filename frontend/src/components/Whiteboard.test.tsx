@@ -1,137 +1,131 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { CollabHandlers } from '../collab/useCollab'
-import type { Stroke } from '../drawing/types'
+import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
+import { Whiteboard } from './Whiteboard'
+import { BoardSession } from '../realtime/session'
+import { FakeSocket } from '../test/fakeSocket'
+import type { Prefs } from '../lib/prefs'
+import { useSessionSnapshot } from '../realtime/useBoardSession'
 
-// Capture the handlers Whiteboard registers, and expose spy senders, so we can
-// drive both directions of the relay from the test.
-const collab = vi.hoisted(() => ({
-  handlers: {} as CollabHandlers,
-  sendDraw: vi.fn(),
-  sendErase: vi.fn(),
-  sendClear: vi.fn(),
-}))
+const BOARD = '6f1c2a4e-8b3d-4c5e-9f70-112233445566'
+const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbar: 'left', showCursors: true }
 
-vi.mock('../collab/useCollab', () => ({
-  useCollab: (_board: string, handlers: CollabHandlers) => {
-    collab.handlers = handlers
-    return {
-      connected: true,
-      sendDraw: collab.sendDraw,
-      sendErase: collab.sendErase,
-      sendClear: collab.sendClear,
-    }
-  },
-}))
+function Harness({ session }: { session: BoardSession }) {
+  const snapshot = useSessionSnapshot(session)
+  const [prefs, setPrefs] = useState(PREFS)
+  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} />
+}
 
-// A stand-in canvas: shows how many strokes it was given and lets the test fire
-// the commit/erase callbacks without real pointer/canvas plumbing.
-const fakeStroke: Stroke = { id: 'x', tool: 'pen', color: '#000', size: 4, points: [] }
-vi.mock('./DrawCanvas', () => ({
-  default: (props: {
-    strokes: Stroke[]
-    color: string
-    eraserMode: string
-    onCommitStroke: (s: Stroke) => void
-    onErase: (s: Stroke[]) => void
-  }) => (
-    <div>
-      <span data-testid="stroke-count">{props.strokes.length}</span>
-      <span data-testid="canvas-color">{props.color}</span>
-      <span data-testid="canvas-eraser-mode">{props.eraserMode}</span>
-      <button onClick={() => props.onCommitStroke(fakeStroke)}>commit</button>
-      <button onClick={() => props.onErase([])}>erase</button>
-    </div>
-  ),
-}))
-
-import Whiteboard from './Whiteboard'
-
-const count = () => Number(screen.getByTestId('stroke-count').textContent)
+let session: BoardSession
+let socket: FakeSocket
 
 beforeEach(() => {
-  collab.sendDraw.mockClear()
-  collab.sendErase.mockClear()
-  collab.sendClear.mockClear()
+  localStorage.clear()
+  session = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: { name: PREFS.name, color: PREFS.color }, socket: url => new FakeSocket(url) })
+  session.start()
+  socket = FakeSocket.last!
 })
+afterEach(() => session.stop())
+
+const sentOfType = (type: string) => socket.messages().filter(m => m.type === type)
 
 describe('Whiteboard', () => {
-  it('adds a committed stroke and broadcasts it', () => {
-    render(<Whiteboard boardId="b" />)
-    expect(count()).toBe(0)
-    fireEvent.click(screen.getByText('commit'))
-    expect(count()).toBe(1)
-    expect(collab.sendDraw).toHaveBeenCalledWith({ page: 0, stroke: fakeStroke })
+  it('shows the connection status', () => {
+    render(<Harness session={session} />)
+    expect(screen.getByRole('status')).toHaveTextContent(/connecting/i)
+    act(() => socket.join())
+    expect(screen.getByRole('status')).toHaveTextContent(/live/i)
   })
 
-  it('broadcasts an erasure as the surviving strokes', () => {
-    render(<Whiteboard boardId="b" />)
-    fireEvent.click(screen.getByText('commit'))
-    fireEvent.click(screen.getByText('erase'))
-    expect(count()).toBe(0)
-    expect(collab.sendErase).toHaveBeenCalledWith({ page: 0, strokes: [] })
+  it('shows sticky notes from the board', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join([{ page: 0, item: { id: 'sticky001', t: 1, u: 1, kind: 'sticky', x: 10, y: 10, color: '#FFE066', rot: 1, text: 'Hello there' } }]))
+    expect(screen.getByDisplayValue('Hello there')).toBeInTheDocument()
   })
 
-  it('clears the page and broadcasts clear', () => {
-    render(<Whiteboard boardId="b" />)
-    fireEvent.click(screen.getByText('commit'))
-    fireEvent.click(screen.getByRole('button', { name: /clear page/i }))
-    fireEvent.click(screen.getByRole('button', { name: /confirm clear/i }))
-    expect(count()).toBe(0)
-    expect(collab.sendClear).toHaveBeenCalledWith({ page: 0 })
+  it('renames the board for everyone', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.click(screen.getByRole('button', { name: /untitled board/i }))
+    await userEvent.type(screen.getByRole('textbox', { name: /board title/i }), 'Volcano project{Enter}')
+    expect(sentOfType('meta')).toEqual([{ type: 'meta', meta: { title: 'Volcano project' } }])
+    expect(screen.getByRole('button', { name: /volcano project/i })).toBeInTheDocument()
   })
 
-  it('renders a remote draw from a peer', () => {
-    render(<Whiteboard boardId="b" />)
-    fireEvent.click(screen.getByText('commit')) // local: 1
-    act(() => collab.handlers.onDraw?.({ page: 0, stroke: { ...fakeStroke, id: 'remote' } }))
-    expect(count()).toBe(2)
-    // Remote events must not echo back out.
-    expect(collab.sendDraw).toHaveBeenCalledTimes(1)
+  it('places a sticky note, and undo takes it away', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.keyboard('s')
+    fireEvent.pointerDown(screen.getByTestId('page'), { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    expect(sentOfType('add')).toHaveLength(1)
+    expect(screen.getByRole('textbox', { name: /sticky note text/i })).toHaveFocus()
+    act(() => (document.activeElement as HTMLElement).blur())
+    await userEvent.keyboard('{Control>}z{/Control}')
+    await act(() => vi.waitFor(() => expect(sentOfType('del')).toHaveLength(1)))
+    expect(screen.queryByRole('textbox', { name: /sticky note text/i })).not.toBeInTheDocument()
   })
 
-  it('applies a remote clear from a peer', () => {
-    render(<Whiteboard boardId="b" />)
-    fireEvent.click(screen.getByText('commit'))
-    act(() => collab.handlers.onClear?.({ page: 0 }))
-    expect(count()).toBe(0)
+  it('lets you type on a new sticky note right away', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.keyboard('s')
+    const page = screen.getByTestId('page')
+    const down = fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    // The default action (moving the focus to the page) is prevented.
+    expect(down).toBe(false)
+    await userEvent.keyboard('Hi!')
+    act(() => (document.activeElement as HTMLElement).blur())
+    expect(screen.getByDisplayValue('Hi!')).toBeInTheDocument()
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { kind: 'sticky', text: 'Hi!' } })))
   })
 
-  it('replaces local paths with the state snapshot on join (replay)', () => {
-    render(<Whiteboard boardId="b" />)
-    act(() =>
-      collab.handlers.onState?.({
-        paths: { 0: [fakeStroke, { ...fakeStroke, id: 'y' }] },
-      }),
-    )
-    expect(count()).toBe(2)
-    // Replay is server-authoritative: it must not echo anything back out.
-    expect(collab.sendDraw).not.toHaveBeenCalled()
-    expect(collab.sendErase).not.toHaveBeenCalled()
+  it('switches tools from the keyboard, but not while typing', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.keyboard('h')
+    expect(screen.getByRole('button', { name: /highlighter/i })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /untitled board/i }))
+    await userEvent.keyboard('p')
+    expect(screen.getByRole('button', { name: /highlighter/i })).toHaveAttribute('aria-pressed', 'true')
   })
 
-  it('remembers a separate color for each tool', () => {
-    render(<Whiteboard boardId="b" />)
-    const canvasColor = () => screen.getByTestId('canvas-color').textContent
-    const pen = screen.getByRole('button', { name: /^pen$/i })
-    const highlighter = screen.getByRole('button', { name: /^highlighter$/i })
-
-    fireEvent.click(pen) // re-tap the active pen to open its colors
-    fireEvent.click(screen.getByRole('button', { name: /color tomato/i }))
-    expect(canvasColor()).toBe('#F25B3A')
-
-    fireEvent.click(highlighter)
-    expect(canvasColor()).toBe('#F8E16C') // highlighter keeps its own (lemon)
-
-    fireEvent.click(pen)
-    expect(canvasColor()).toBe('#F25B3A')
+  it('adds a page and moves to it', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.click(screen.getByRole('button', { name: /add page/i }))
+    expect(sentOfType('meta')).toEqual([{ type: 'meta', meta: { pages: 2 } }])
+    expect(screen.getByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page')
   })
 
-  it('passes the chosen eraser mode to the canvas', () => {
-    render(<Whiteboard boardId="b" />)
-    expect(screen.getByTestId('canvas-eraser-mode').textContent).toBe('stroke')
-    fireEvent.click(screen.getByRole('button', { name: /^eraser$/i })) // opens modes
-    fireEvent.click(screen.getByRole('button', { name: /pixel eraser/i }))
-    expect(screen.getByTestId('canvas-eraser-mode').textContent).toBe('pixel')
+  it('shares the board link', async () => {
+    render(<Harness session={session} />)
+    await userEvent.click(screen.getByRole('button', { name: /share/i }))
+    expect(screen.getByRole('textbox', { name: /board link/i })).toHaveValue(`${location.origin}/b/${BOARD}`)
+  })
+
+  it('shows who is here', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join([], [{ id: 'p2', name: 'Brave Fox', color: '#4FB3E8' }]))
+    expect(screen.getByTitle('Brave Fox')).toHaveTextContent('BF')
+    expect(screen.getByTitle(/happy otter \(you\)/i)).toBeInTheDocument()
+  })
+
+  it('explains when the board has too many people', () => {
+    render(<Harness session={session} />)
+    act(() => {
+      socket.open()
+      socket.receive({ type: 'error', code: 'room-full', message: 'full' })
+    })
+    expect(screen.getByRole('heading', { name: /lots of people/i })).toBeInTheDocument()
+  })
+
+  it('tells you when the board is full', () => {
+    render(<Harness session={session} />)
+    act(() => {
+      socket.join()
+      socket.receive({ type: 'error', code: 'board-full', message: 'full' })
+    })
+    expect(screen.getByRole('alert')).toHaveTextContent(/board is full/i)
   })
 })

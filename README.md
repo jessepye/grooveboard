@@ -1,14 +1,33 @@
 # GrooveBoard
 
-An extremely simple, intuitive, and real-time collaborative whiteboard application. Designed for ease of use (even for younger users) by maintaining a single, non-zoomable page interface.
+A simple whiteboard to draw on together. Open a link, share it, and everyone on it sees
+each other's drawing as it happens. No accounts.
 
-## Try the prototype
+Pen, highlighter, eraser, shapes, sticky notes, text, a laser pointer, pages, and live
+cursors, on a fixed page that works with a mouse, a finger or a stylus.
 
-The current UI is a design prototype in `grooveboard-claude-design/`. No build step is needed:
+## Run it on your computer
+
+Needs Node 26 (`.nvmrc`).
 
 ```bash
-cd grooveboard-claude-design && python3 -m http.server 8000
-# then open http://localhost:8000/GrooveBoard.html
+npm install
+npm run dev        # the realtime service on :3001 and the app on http://localhost:5173
 ```
 
-See `docs/roadmap.md` for where the project is headed.
+Open http://localhost:5173 in two windows (the second with the first one's address) and
+draw. Boards are kept in memory until you stop it.
+
+```bash
+npm run check      # lint, types, and every test
+npm run build      # the Lambda bundles and the website
+```
+
+## How it's put together
+
+- `frontend/`: the React app (from the design prototype in `grooveboard-claude-design/`)
+- `backend/`: the realtime service, which runs on AWS Lambda behind an API Gateway WebSocket API
+- `shared/`: the board model and wire protocol both sides use
+- `infra/`: the AWS stack and how to deploy it ([infra/README.md](infra/README.md))
+
+More: [docs/architecture.md](docs/architecture.md) (design), [docs/roadmap.md](docs/roadmap.md) (plans).

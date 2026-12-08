@@ -1,0 +1,129 @@
+// Drawing ink and shapes on a canvas 2D context. Stickies and text boxes are HTML on
+// top of the canvas, so they are not drawn here.
+
+import { byDrawingOrder, type Item, type Shape, type Stroke } from '@grooveboard/shared'
+
+export const HIGHLIGHTER_ALPHA = 0.35
+export const LASER_FADE_MS = 1000
+export const LASER_COLOR = '#F25B3A'
+
+export function drawItems(ctx: CanvasRenderingContext2D, items: Item[]) {
+  for (const item of [...items].sort(byDrawingOrder)) drawItem(ctx, item)
+  ctx.globalAlpha = 1
+  ctx.globalCompositeOperation = 'source-over'
+}
+
+export function drawItem(ctx: CanvasRenderingContext2D, item: Item) {
+  if (item.kind === 'stroke') drawStroke(ctx, item)
+  else if (item.kind === 'shape') drawShape(ctx, item)
+}
+
+type Ink = Pick<Stroke, 'tool' | 'color' | 'size' | 'pts'>
+
+export function drawStroke(ctx: CanvasRenderingContext2D, s: Ink) {
+  const p = s.pts
+  if (p.length < 2) return
+  ctx.globalCompositeOperation = s.tool === 'eraser' ? 'destination-out' : 'source-over'
+  ctx.globalAlpha = s.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1
+  if (p.length === 2) {
+    ctx.fillStyle = s.color
+    ctx.beginPath()
+    ctx.arc(p[0], p[1], s.size / 2, 0, Math.PI * 2)
+    ctx.fill()
+    return
+  }
+  ctx.strokeStyle = s.color
+  ctx.lineWidth = s.size
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.beginPath()
+  ctx.moveTo(p[0], p[1])
+  // Smooth through the midpoints of the recorded points.
+  for (let i = 2; i + 3 < p.length; i += 2) {
+    ctx.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2)
+  }
+  ctx.lineTo(p[p.length - 2], p[p.length - 1])
+  ctx.stroke()
+}
+
+export function drawShape(ctx: CanvasRenderingContext2D, s: Pick<Shape, 'shape' | 'color' | 'size' | 'x1' | 'y1' | 'x2' | 'y2'>) {
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = 1
+  ctx.strokeStyle = s.color
+  ctx.lineWidth = s.size
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  const x = Math.min(s.x1, s.x2)
+  const y = Math.min(s.y1, s.y2)
+  const w = Math.abs(s.x2 - s.x1)
+  const h = Math.abs(s.y2 - s.y1)
+  switch (s.shape) {
+    case 'rect':
+      ctx.strokeRect(x, y, w, h)
+      return
+    case 'ellipse':
+      ctx.beginPath()
+      ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2)
+      ctx.stroke()
+      return
+    case 'line':
+    case 'arrow':
+      ctx.beginPath()
+      ctx.moveTo(s.x1, s.y1)
+      ctx.lineTo(s.x2, s.y2)
+      if (s.shape === 'arrow' && (w || h)) {
+        const [l, r] = arrowHead(s.x1, s.y1, s.x2, s.y2, s.size)
+        ctx.moveTo(l[0], l[1])
+        ctx.lineTo(s.x2, s.y2)
+        ctx.lineTo(r[0], r[1])
+      }
+      ctx.stroke()
+  }
+}
+
+/** The two back corners of an arrow's head at (x2, y2). */
+export function arrowHead(x1: number, y1: number, x2: number, y2: number, size: number): [number, number][] {
+  const angle = Math.atan2(y2 - y1, x2 - x1)
+  const len = Math.min(Math.hypot(x2 - x1, y2 - y1) * 0.4, 12 + size * 3)
+  const spread = Math.PI / 7
+  return [
+    [x2 - len * Math.cos(angle - spread), y2 - len * Math.sin(angle - spread)],
+    [x2 - len * Math.cos(angle + spread), y2 - len * Math.sin(angle + spread)],
+  ]
+}
+
+/** How visible a laser point is `age` ms after it was drawn. */
+export function laserAlpha(age: number) {
+  if (age <= 0) return 1
+  return Math.max(0, 1 - age / LASER_FADE_MS)
+}
+
+/** A laser trail: each segment fades with its age. */
+export function drawLaser(ctx: CanvasRenderingContext2D, pts: number[], times: number[], now: number, color = LASER_COLOR, size = 6) {
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.lineCap = 'round'
+  ctx.lineJoin = 'round'
+  ctx.strokeStyle = color
+  ctx.shadowColor = color
+  ctx.shadowBlur = 8
+  ctx.lineWidth = size
+  for (let i = 0; i + 3 < pts.length; i += 2) {
+    const a = laserAlpha(now - times[(i + 2) / 2])
+    if (a <= 0) continue
+    ctx.globalAlpha = a
+    ctx.beginPath()
+    ctx.moveTo(pts[i], pts[i + 1])
+    ctx.lineTo(pts[i + 2], pts[i + 3])
+    ctx.stroke()
+  }
+  const last = times.length - 1
+  if (last >= 0 && laserAlpha(now - times[last]) > 0) {
+    ctx.globalAlpha = laserAlpha(now - times[last])
+    ctx.fillStyle = color
+    ctx.beginPath()
+    ctx.arc(pts[last * 2], pts[last * 2 + 1], size * 0.8, 0, Math.PI * 2)
+    ctx.fill()
+  }
+  ctx.shadowBlur = 0
+  ctx.globalAlpha = 1
+}

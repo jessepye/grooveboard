@@ -1,0 +1,623 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  GrooveBoard: the website (S3 + CloudFront at the apex domain), the realtime service
+  (API Gateway WebSocket API + one Lambda function + DynamoDB at ws.<domain>), board
+  retention (DynamoDB TTL + a cleanup function), and a cost breaker that switches the
+  realtime service off when it costs too much. Deployed by infra/deploy.sh (infra/README.md).
+
+# CloudFront only takes certificates from us-east-1, and the certificate is made here.
+Rules:
+  OnlyUsEast1:
+    Assertions:
+      - Assert: !Equals [!Ref AWS::Region, us-east-1]
+        AssertDescription: Deploy this stack in us-east-1 (CloudFront needs its certificate there).
+
+Parameters:
+  Domain:
+    Type: String
+    Default: grooveboard.online
+    Description: The site's domain. Its Route 53 hosted zone must be in this account.
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: The Route 53 hosted zone of Domain (infra/deploy.sh looks it up).
+  NotifyEmail:
+    Type: String
+    Default: ''
+    Description: >-
+      Optional. Where the cost breaker sends "switched off" and "back on" emails. AWS first
+      sends a "Confirm subscription" email; nothing arrives until its link is clicked.
+  RealtimeDisabled:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+    Description: Kill switch. '1' refuses every new connection (the site says it is offline).
+  MaxConcurrency:
+    Type: Number
+    Default: 0
+    MinValue: 0
+    Description: >-
+      Optional cap on simultaneous runs of the realtime function (0 = no cap). New AWS
+      accounts sometimes can't reserve concurrency; leave 0 if the deploy complains.
+  ThrottleRate:
+    Type: Number
+    Default: 500
+    MinValue: 1
+    Description: Messages per second the WebSocket API accepts from all browsers together (steady).
+  ThrottleBurst:
+    Type: Number
+    Default: 1000
+    MinValue: 1
+    Description: Messages the WebSocket API accepts in a burst.
+  BreakerHourly:
+    Type: Number
+    Default: 3
+    MinValue: 0
+    Description: >-
+      Cost breaker: switch the realtime service off when the last hour's estimated spending
+      passes this many dollars (0 = no hourly limit). Estimated from usage every 5 minutes.
+  BreakerDaily:
+    Type: Number
+    Default: 10
+    MinValue: 0
+    Description: Cost breaker - the same for the last 24 hours (0 = no daily limit).
+  BreakerMonthly:
+    Type: Number
+    Default: 50
+    MinValue: 0
+    Description: >-
+      Cost breaker backstop: an AWS Budget on this month's actual bill for resources tagged
+      project=grooveboard (0 = none). The bill lags by up to a day, so the hourly and daily
+      limits are the fast ones. Needs the "project" cost allocation tag activated (infra/README.md).
+
+Conditions:
+  HasNotifyEmail: !Not [!Equals [!Ref NotifyEmail, '']]
+  HasMaxConcurrency: !Not [!Equals [!Ref MaxConcurrency, 0]]
+  HasBreakerBudget: !Not [!Equals [!Ref BreakerMonthly, 0]]
+
+Globals:
+  Function:
+    Runtime: nodejs24.x   # the newest Node runtime Lambda offers; backend/build.mjs targets it
+    Architectures: [arm64]
+    Handler: index.handler
+    Environment:
+      Variables:
+        NODE_OPTIONS: --enable-source-maps
+        TABLE_NAME: !Ref Table
+
+Resources:
+  # ─────────────────────────────────────────────────────────────── certificate
+  # One certificate for the site, www and the realtime service, checked through DNS records
+  # CloudFormation adds to the hosted zone itself.
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref Domain
+      SubjectAlternativeNames:
+        - !Sub www.${Domain}
+        - !Sub ws.${Domain}
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Ref Domain
+          HostedZoneId: !Ref HostedZoneId
+        - DomainName: !Sub www.${Domain}
+          HostedZoneId: !Ref HostedZoneId
+        - DomainName: !Sub ws.${Domain}
+          HostedZoneId: !Ref HostedZoneId
+
+  # ─────────────────────────────────────────────────────────────── the website
+  # The built frontend lives in a bucket only CloudFront can read (infra/deploy.sh uploads it).
+  SiteBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  SiteBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref SiteBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: OnlyCloudFrontReads
+            Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource: !Sub ${SiteBucket.Arn}/*
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteCdn}
+
+  SiteOriginAccessControl:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-site
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  # Board addresses (/b/<id>) and any other path without a file extension get the app's
+  # index.html; www.<domain> redirects to <domain>.
+  SiteRouter:
+    Type: AWS::CloudFront::Function
+    Properties:
+      Name: !Sub ${AWS::StackName}-router
+      AutoPublish: true
+      FunctionConfig:
+        Comment: GrooveBoard app routes and www redirect
+        Runtime: cloudfront-js-2.0
+      FunctionCode: |
+        function handler(event) {
+          var req = event.request;
+          var host = req.headers.host ? req.headers.host.value : '';
+          if (host.indexOf('www.') === 0) {
+            return {
+              statusCode: 301,
+              statusDescription: 'Moved Permanently',
+              headers: { location: { value: 'https://' + host.slice(4) + req.uri } },
+            };
+          }
+          var last = req.uri.split('/').pop();
+          if (last.indexOf('.') === -1) req.uri = '/index.html';
+          return req;
+        }
+
+  SiteHeaders:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub ${AWS::StackName}-site-headers
+        Comment: Security headers for the GrooveBoard site
+        SecurityHeadersConfig:
+          ContentSecurityPolicy:
+            Override: true
+            ContentSecurityPolicy: !Sub >-
+              default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
+              img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://ws.${Domain};
+              frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'
+          StrictTransportSecurity:
+            Override: true
+            AccessControlMaxAgeSec: 31536000
+            IncludeSubdomains: true
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            Override: true
+            FrameOption: DENY
+          ReferrerPolicy:
+            Override: true
+            ReferrerPolicy: strict-origin-when-cross-origin
+
+  SiteCdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: GrooveBoard website
+        Aliases:
+          - !Ref Domain
+          - !Sub www.${Domain}
+        ViewerCertificate:
+          AcmCertificateArn: !Ref Certificate
+          SslSupportMethod: sni-only
+          MinimumProtocolVersion: TLSv1.2_2021
+        HttpVersion: http2and3
+        IPV6Enabled: true
+        PriceClass: PriceClass_100   # North America + Europe edges: the cheapest
+        DefaultRootObject: index.html
+        Origins:
+          - Id: site
+            DomainName: !GetAtt SiteBucket.RegionalDomainName
+            OriginAccessControlId: !GetAtt SiteOriginAccessControl.Id
+            S3OriginConfig:
+              OriginAccessIdentity: ''
+        DefaultCacheBehavior:
+          TargetOriginId: site
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          Compress: true
+          # Caches by the files' own Cache-Control (deploy.sh: assets a year, index.html no).
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6   # Managed-CachingOptimized
+          ResponseHeadersPolicyId: !Ref SiteHeaders
+          FunctionAssociations:
+            - EventType: viewer-request
+              FunctionARN: !GetAtt SiteRouter.FunctionMetadata.FunctionARN
+
+  SiteRecordA:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref Domain
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt SiteCdn.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2   # every CloudFront distribution's zone
+  SiteRecordAAAA:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref Domain
+      Type: AAAA
+      AliasTarget:
+        DNSName: !GetAtt SiteCdn.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+  WwwRecordA:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub www.${Domain}
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt SiteCdn.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+  WwwRecordAAAA:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub www.${Domain}
+      Type: AAAA
+      AliasTarget:
+        DNSName: !GetAtt SiteCdn.DomainName
+        HostedZoneId: Z2FDTNDATAQYW2
+
+  # ─────────────────────────────────────────────────────────────── the board data
+  # One table (backend/src/store/dynamo.ts has the layout). Boards expire 30 days after
+  # they were last opened: TTL removes the board's settings item, and its stream starts
+  # the cleanup function, which removes the rest.
+  Table:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+        - AttributeName: sk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+        - AttributeName: sk
+          KeyType: RANGE
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
+      StreamSpecification:
+        StreamViewType: KEYS_ONLY
+      SSESpecification:
+        SSEEnabled: true
+
+  # ─────────────────────────────────────────────────────────────── realtime service
+  # wss://ws.<domain>/?board=<id>: every connect, disconnect and message runs the realtime
+  # function (backend/src/realtime/), which keeps the board in DynamoDB and sends changes
+  # to the board's other connections through API Gateway.
+  WebSocketApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-realtime
+      Description: GrooveBoard realtime service
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: $request.body.route   # no message has "route": all go to $default
+
+  RealtimeIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebSocketApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${RealtimeFunction.Arn}/invocations
+
+  ConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      Target: !Sub integrations/${RealtimeIntegration}
+  DisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $disconnect
+      AuthorizationType: NONE
+      Target: !Sub integrations/${RealtimeIntegration}
+  DefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebSocketApi
+      RouteKey: $default
+      AuthorizationType: NONE
+      Target: !Sub integrations/${RealtimeIntegration}
+
+  # The cost breaker sets this stage's throttling to 0 to switch it off, and back to
+  # ThrottleRate/ThrottleBurst to switch it on.
+  LiveStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn: [ConnectRoute, DisconnectRoute, DefaultRoute]
+    Properties:
+      ApiId: !Ref WebSocketApi
+      StageName: live
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref ThrottleRate
+        ThrottlingBurstLimit: !Ref ThrottleBurst
+
+  WsDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Sub ws.${Domain}
+      DomainNameConfigurations:
+        - CertificateArn: !Ref Certificate
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  WsMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: LiveStage
+    Properties:
+      ApiId: !Ref WebSocketApi
+      DomainName: !Ref WsDomain
+      Stage: live
+
+  WsRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub ws.${Domain}
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt WsDomain.RegionalDomainName
+        HostedZoneId: !GetAtt WsDomain.RegionalHostedZoneId
+
+  RealtimeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GrooveBoard realtime service (WebSocket connect, disconnect, messages)
+      CodeUri: ../backend/dist/realtime/
+      MemorySize: 256   # keep in step with the breaker's REALTIME_MEMORY_MB
+      Timeout: 10
+      ReservedConcurrentExecutions: !If [HasMaxConcurrency, !Ref MaxConcurrency, !Ref AWS::NoValue]
+      Environment:
+        Variables:
+          WS_MANAGEMENT_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live
+          ALLOWED_ORIGINS: !Sub https://${Domain},https://www.${Domain}
+          REALTIME_DISABLED: !Ref RealtimeDisabled
+          # Salts the hashes of visitors' IP addresses (the per-address connection limit).
+          # The random part of this stack's ID: private, and the same on every deploy.
+          IP_SALT: !Select [2, !Split ['/', !Ref AWS::StackId]]
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref Table
+        - Statement:
+            - Effect: Allow
+              Action: execute-api:ManageConnections
+              Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/live/*/@connections/*
+
+  RealtimePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref RealtimeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/*
+
+  RealtimeFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${RealtimeFunction}
+      RetentionInDays: 14
+
+  CleanupFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GrooveBoard retention (deletes a board after its settings item expired)
+      CodeUri: ../backend/dist/cleanup/
+      MemorySize: 256
+      Timeout: 120
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref Table
+      Events:
+        Expired:
+          Type: DynamoDB
+          Properties:
+            Stream: !GetAtt Table.StreamArn
+            StartingPosition: LATEST
+            BatchSize: 10
+            MaximumRetryAttempts: 5
+            BisectBatchOnFunctionError: true
+            # Only TTL's deletions of a board's settings item start the function.
+            FilterCriteria:
+              Filters:
+                - Pattern: '{"eventName": ["REMOVE"], "userIdentity": {"type": ["Service"], "principalId": ["dynamodb.amazonaws.com"]}, "dynamodb": {"Keys": {"sk": {"S": ["M"]}}}}'
+
+  CleanupFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${CleanupFunction}
+      RetentionInDays: 14
+
+  # ─────────────────────────────────────────────────────────────── the cost breaker
+  # Every 5 minutes, prices the last hour's and day's usage (backend/src/breaker/); over
+  # BreakerHourly or BreakerDaily, it switches the realtime service off: the stage's
+  # throttling to 0 and the function's concurrency to 0. The site stays up and shows
+  # "Offline". An AWS Budget on the actual bill trips it too.
+  # Back on: the "AWS breaker" workflow, or the payload {"action": "on"}.
+  BreakerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GrooveBoard cost breaker (switches the realtime service off when it costs too much)
+      CodeUri: ../backend/dist/breaker/
+      MemorySize: 256
+      Timeout: 60
+      Environment:
+        Variables:
+          API_ID: !Ref WebSocketApi
+          STAGE: live
+          THROTTLE_RATE: !Ref ThrottleRate
+          THROTTLE_BURST: !Ref ThrottleBurst
+          REALTIME_FUNCTION: !Ref RealtimeFunction
+          REALTIME_MEMORY_MB: 256
+          REALTIME_CONCURRENCY: !Ref MaxConcurrency
+          DISTRIBUTION_ID: !Ref SiteCdn
+          NEWS_TOPIC: !Ref BreakerNews
+          HOURLY_LIMIT: !Ref BreakerHourly
+          DAILY_LIMIT: !Ref BreakerDaily
+          MONTHLY_LIMIT: !Ref BreakerMonthly
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: cloudwatch:GetMetricStatistics   # free up to a million calls a month; this makes ~70,000
+              Resource: '*'
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]   # its on/off state: the item BREAKER/S
+              Resource: !GetAtt Table.Arn
+            - Effect: Allow
+              Action: apigateway:PATCH
+              Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${WebSocketApi}/stages/live
+            - Effect: Allow
+              Action: [lambda:PutFunctionConcurrency, lambda:DeleteFunctionConcurrency]
+              Resource: !GetAtt RealtimeFunction.Arn
+            - Effect: Allow
+              Action: sns:Publish
+              Resource: !Ref BreakerNews
+      Events:
+        Check:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Input: '{"action": "check"}'
+            Description: Price the last hour's and day's usage; switch off if over the limits
+        Budget:
+          Type: SNS
+          Properties:
+            Topic: !Ref BreakerAlarms
+
+  BreakerFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${BreakerFunction}
+      RetentionInDays: 14
+
+  # What AWS Budgets tells the breaker.
+  BreakerAlarms:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: GrooveBoard breaker alarms
+
+  BreakerAlarmsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref BreakerAlarms]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: BudgetsMayPublish
+            Effect: Allow
+            Principal:
+              Service: budgets.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref BreakerAlarms
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # Counts only resources tagged project=grooveboard (deploy.sh tags the stack, and
+  # CloudFormation passes the tag on), so other projects in the account don't trip it.
+  BreakerBudget:
+    Type: AWS::Budgets::Budget
+    Condition: HasBreakerBudget
+    DependsOn: BreakerAlarmsPolicy
+    Properties:
+      Budget:
+        BudgetName: !Sub ${AWS::StackName}-breaker
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref BreakerMonthly
+          Unit: USD
+        CostFilters:
+          TagKeyValue: [user:project$grooveboard]
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: SNS
+              Address: !Ref BreakerAlarms
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: SNS
+              Address: !Ref BreakerNews
+
+  # What the breaker tells you.
+  BreakerNews:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: GrooveBoard breaker
+
+  BreakerNewsPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref BreakerNews]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: BudgetsMayWarn
+            Effect: Allow
+            Principal:
+              Service: budgets.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref BreakerNews
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  BreakerNewsEmail:
+    Type: AWS::SNS::Subscription
+    Condition: HasNotifyEmail
+    Properties:
+      TopicArn: !Ref BreakerNews
+      Protocol: email
+      Endpoint: !Ref NotifyEmail
+
+# No output contains the account ID: the deploy workflow's log is public.
+Outputs:
+  SiteUrl:
+    Description: The website.
+    Value: !Sub https://${Domain}/
+  RealtimeUrl:
+    Description: The realtime service (the frontend's VITE_WS_URL).
+    Value: !Sub wss://ws.${Domain}
+  SiteBucketName:
+    Description: Where infra/deploy.sh uploads the built frontend.
+    Value: !Ref SiteBucket
+  DistributionId:
+    Description: The site's CloudFront distribution (infra/deploy.sh clears its cache after an upload).
+    Value: !Ref SiteCdn
+  BreakerFunctionName:
+    Description: >-
+      The cost breaker. See it, or switch the realtime service off or on (also: the "AWS breaker" workflow):
+      aws lambda invoke --function-name <this> --payload '{"action": "status"}' --cli-binary-format raw-in-base64-out out.json
+    Value: !Ref BreakerFunction
+  TableName:
+    Description: The DynamoDB table holding the boards.
+    Value: !Ref Table

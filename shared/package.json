@@ -1,0 +1,14 @@
+{
+  "name": "@grooveboard/shared",
+  "version": "0.1.0",
+  "private": true,
+  "description": "What the browser and the realtime service agree on: the wire protocol, its validation, and the board model.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p ."
+  }
+}

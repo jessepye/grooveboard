@@ -4,17 +4,21 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-GrooveBoard is a planned simple, real-time collaborative whiteboard application designed for ease of use (even for younger users). It is in **Phase 1**: a typed, tested React frontend and a Socket.IO collaboration service run together locally; nothing is deployed yet. The full vision is a React/TypeScript frontend with a microservice backend on AWS — see `docs/roadmap.md`.
+GrooveBoard is a simple, real-time collaborative whiteboard designed for ease of use (even for younger users; audience 13+). It is in **Phase 1**: the full app and a serverless realtime service are built and tested; the first AWS deploy is pending (`docs/todo.md`). Design: `docs/architecture.md`. Plans: `docs/roadmap.md`.
 
 ## Current Repo State
 
-The repo contains:
+npm workspaces (root `package.json`), Node 26 (`.nvmrc`; `engines` + `engine-strict` in the root `.npmrc`), TypeScript 6 strict, Vitest, ESLint (root `eslint.config.js`).
 
-- `grooveboard-claude-design/` — a **runnable design prototype** of the UI. Open `GrooveBoard.html` directly in a browser; no build step. It uses React 18 (UMD bundles from a CDN) plus `@babel/standalone` to compile JSX in the browser at page load. This is suitable for design iteration but **not** for production.
-- `docs/` — roadmap, todos, llm-guidelines.
-- `deploy/` — `compose.yaml` + `Caddyfile`: how the relay runs on the EC2 instance (Caddy terminates TLS and proxies to the relay container).
-- `frontend/` — Vite 8 + React 19 + TypeScript 6. Tests via Vitest 4 + React Testing Library (jsdom). Targets Node 26 (root `.nvmrc`; `engines` + `engine-strict` in `frontend/.npmrc`). The prototype's core drawing (pen, highlighter, pixel and whole-stroke eraser, clear) and its floating toolbar (per-tool color/size popover, eraser-mode popover, dock positions, SVG icons) have been ported into typed components (`src/components/`) with pure, tested logic in `src/drawing/` and the real-time relay client in `src/collab/`. Stickies, pages, zoom, themes, and live cursors are not yet ported (see `docs/todo.md`).
-- `collab-service/` — the Phase 1 backend: a validating Node + Socket.IO relay with board state (TypeScript, Vitest). One room per board (UUID required at handshake); validates events, applies them to the room's server-held state, then broadcasts `draw`/`erase`/`clear` to peers, sender excluded. Joining clients get the board's current state as a `state` event (replay), so refreshes and late joins don't start blank. Persistence sits behind the `BoardStore` seam (`src/store.ts`): in-memory (LRU-capped) now, DynamoDB planned at deploy. Abuse limits built in: payload/point caps, strokes-per-page cap, per-connection token-bucket rate limiting, per-IP connection cap, `COLLAB_DISABLED=1` kill switch. `GET /healthz` for load balancers. Multi-stage Dockerfile.
+- `shared/` — the board model (`model.ts`), wire protocol and validation (`protocol.ts`), board reducer (`board.ts`), hybrid logical clock, ids, generated names, limits (`limits.ts`). Imported as `@grooveboard/shared` by both sides, straight from source.
+- `backend/` — the realtime service. `src/realtime/app.ts` is the logic (connect, disconnect, messages), independent of AWS; `lambda.ts` adapts it to API Gateway WebSocket events; `sender.ts` posts to connections. Storage behind the `Store` interface (`src/store/`): `DynamoStore` (single table, layout in `dynamo.ts`) and `MemoryStore`, both run through the same contract tests. `src/cleanup/` deletes boards whose TTL expired; `src/breaker/` is the cost breaker (ported from the wnit project). `src/local/server.ts` runs the same app on a local `ws` server (in memory, or DynamoDB Local with `DYNAMODB_ENDPOINT`). `build.mjs` bundles each Lambda with esbuild into `dist/<name>/index.mjs`.
+- `frontend/` — Vite 8 + React 19, Vitest + React Testing Library (jsdom). `src/realtime/session.ts` (`BoardSession`) is the protocol client: joining, outbox, reconnects, batching, pacing by room size, per-person undo; React reads it with `useSyncExternalStore` (`useBoardSession.ts`). `src/drawing/` is pure, tested logic: `gestures.ts` turns press-drag-release into board changes per tool, `render.ts` draws items on a canvas. `src/components/` is the UI ported from the prototype (`Whiteboard` composes it). `src/lib/`: geometry, undo history, routes, localStorage prefs. Styles: `src/styles/app.css` (the prototype's tokens and themes). `VITE_WS_URL` points it at the realtime service (default `ws://<host>:3001`).
+- `infra/` — `template.yaml` (SAM: S3 + CloudFront site, API Gateway WebSocket API, Lambdas, DynamoDB, ACM, Route 53, breaker), `deploy.sh` (settings live here), `github-deploy-role.yaml` (OIDC role trusting only `main`), `README.md` (setup, breaker, costs).
+- `.github/workflows/` — `ci.yml` (every push: lint, types, tests with DynamoDB Local, builds, cfn-lint), `deploy.yml` (merge to `main` deploys, once `AWS_DEPLOY_ROLE_ARN` is set), `breaker.yml` (status/off/on by hand).
+- `grooveboard-claude-design/` — the original **design prototype** (open `GrooveBoard.html`; React UMD + in-browser Babel). Reference only; not built or deployed.
+- `docs/` — architecture, roadmap, todo, llm-guidelines.
+
+The repository is public: never commit the AWS account ID, credentials, or personal details (deploy logs mask the account ID; the role ARN and notify email are GitHub secrets).
 
 ### Prototype files (`grooveboard-claude-design/`)
 
@@ -37,7 +41,7 @@ The repo contains:
 - "Collaborators" are fake cursors animated by `setInterval`. No WebSocket connection.
 - State is local React state; nothing persists.
 
-## Data Model (in the prototype)
+## Data Model (in the prototype; the app's model is in `shared/src/model.ts`)
 
 A page's strokes live in `paths[pageIndex]`, an array of:
 
@@ -59,37 +63,27 @@ Coordinates are **logical page coordinates** (page is 1100×850 logical px for l
 
 Prototype (no build step):
 ```bash
-open grooveboard-claude-design/GrooveBoard.html
-# or: cd grooveboard-claude-design && python3 -m http.server 8000
+cd grooveboard-claude-design && python3 -m http.server 8000   # open /GrooveBoard.html
 ```
 
-Frontend (Vite + TS):
+The app (from the repository root):
 ```bash
-cd frontend
 npm install
-npm run dev      # dev server
-npm test         # vitest (watch)
-npm test -- --run  # vitest single run
-npm run build    # tsc -b && vite build
+npm run dev            # realtime service (ws://localhost:3001, in memory) + Vite (http://localhost:5173)
+npm run check          # lint + typecheck + all tests
+npm test               # all workspaces' tests; or: npm test -w @grooveboard/frontend
+npm run build          # Lambda bundles (backend/dist) + website (frontend/dist)
 ```
 
-Collaboration service (Node + Socket.IO relay):
+DynamoDB tests and local runs against DynamoDB Local:
 ```bash
-cd collab-service
-npm install
-npm run dev       # tsx watch (port 3001; frontend's default VITE_COLLAB_URL)
-npm run test:run  # vitest single run
-npm run build && npm start   # compile + run
-docker build -t grooveboard-collab .   # container image
+docker run -d -p 8000:8000 amazon/dynamodb-local
+DYNAMODB_ENDPOINT=http://localhost:8000 npm test -w @grooveboard/backend
 ```
 
-Production relay (collab-service behind Caddy, which terminates TLS):
+Deploy (normally GitHub Actions does this on merge to `main`; setup in `infra/README.md`):
 ```bash
-cd deploy
-docker compose up -d --build                        # serves relay.grooveboard.online
-RELAY_DOMAIN=localhost docker compose up -d --build # local try-out, self-signed cert
-docker compose logs -f relay
-docker compose down                                  # keeps the certificate volume; never add -v on the server
+./infra/deploy.sh      # needs AWS credentials, the AWS CLI and the SAM CLI
 ```
 
 ## Development Guidelines
@@ -103,18 +97,22 @@ When real (non-prototype) code is added, follow TDD: write tests before implemen
 - Props interfaces for all components
 - camelCase for variables/functions, PascalCase for components
 
-### Patterns visible in the prototype (worth preserving in the rewrite)
+### Patterns to keep
 
-1. **Lifted state** — editor state centralized in `Whiteboard`; children are dumb.
-2. **Logical vs screen coordinates** — strokes stored in scale-independent page space.
-3. **Snapshot-based undo/redo** — `history` array of `{paths, stickies}` + `histIdx` pointer. Single-user only: with collaborators it would undo other people's work, so multiplayer undo waits on the sync-model decision in `docs/roadmap.md`.
-4. **`useLayoutEffect` for layout reads** — fit-zoom is computed sync, before paint, to avoid one-frame flashes.
-5. **CSS-variable theming** — `data-theme="x"` on `<html>` swaps the whole palette.
+1. **Board state lives in `BoardSession`**, not React; `Whiteboard` holds only what's local (tool, page, zoom, selection, panels); children get props.
+2. **Logical vs screen coordinates** — items are stored in page units (1100×850); the page is `transform: scale()`d, and pointer positions are divided back.
+3. **Per-person undo with inverse operations** (`lib/history.ts`), restamped with a fresh `u` on undo/redo. Never snapshot undo: it would undo other people's work.
+4. **Every client message is validated in `shared/`** before the service acts on it; add a field there first, with a test.
+5. **Mind the per-message bill:** anything sent often (cursors, live ink, drags) is batched or paced by room size and skipped when nobody else is on the board.
+6. **`useLayoutEffect` for layout reads** — fit-zoom is computed before paint, to avoid one-frame flashes.
+7. **CSS-variable theming** — `data-theme="x"` on `<html>` swaps the whole palette.
 
 ## Planning docs
 
-- `docs/roadmap.md`: vision, the current milestone in detail, open decisions, later phases sketched
+- `docs/roadmap.md`: vision, the current milestone in detail, decisions, later phases sketched
 - `docs/todo.md`: the task list (Now / Next / Risks / Someday / Done)
+- `docs/architecture.md`: how it works and why (sync model, costs, limits, retention)
+- `infra/README.md`: AWS setup, the cost breaker, what it costs
 
 Don't copy plan content into this file; point to those instead.
 
@@ -140,8 +138,7 @@ The full description: summary of changes, verification, caveats, follow-ups.
 
 ## Wire protocol
 
-WebSocket events, implemented in `collab-service/src/protocol.ts`:
-- `draw` `{ page, stroke }` — broadcast new stroke (pixel-eraser rubs are strokes too, with `tool: 'eraser'`)
-- `erase` `{ page, strokes }` — broadcast the page's surviving strokes after erasure
-- `clear` `{ page }` — clear current page
-- `state` `{ paths }` — server→client only, sent once on join: the board's current strokes (replay for refreshes/late joiners)
+JSON messages over one WebSocket per board (`wss://ws.grooveboard.online/?board=<uuid>`), defined and validated in `shared/src/protocol.ts` (the comment at its top is the summary):
+- Browser → service: `hello {name, color}`, `add {page, items}`, `update {page, item}`, `del {page, ids}`, `clear {page}`, `meta {meta}`, `cursor {page, x, y}`, `live {page, ink}`, `ping`
+- Service → browser: `welcome {you, peers, meta}`, `state {items, done}` (the board, in chunks, after `welcome`), `add` / `update` / `del` / `meta` (someone's change), `join {peer}`, `leave {id}`, `cursor {from, …}`, `live {from, page, ink}`, `error {code, message}`
+- Items carry `t` (creation time: drawing order) and `u` (last change: last writer wins per item). `clear` is answered with `del` to everyone, sender included.
