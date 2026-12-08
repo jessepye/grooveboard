@@ -15,10 +15,20 @@ in `infra/README.md`; this file is about the design.
 
 ## A board
 
-A board is pages of **items**: strokes (pen, highlighter, pixel-eraser rubs), shapes,
-sticky notes and text boxes, plus settings (title, page count, paper). Every item has an
-`id`, `t` (when it was made: drawing order) and `u` (when it was last changed).
-Coordinates are page units (1100×850), whatever the zoom.
+A board is pages of **items**: strokes (pen, highlighter), shapes, fills, sticky notes
+and text boxes, plus settings (title, page count, paper). Every item has an `id`, `t`
+(when it was made: drawing order) and `u` (when it was last changed). Coordinates are
+page units (1100×850), whatever the zoom.
+
+**The pixel eraser cuts items** (`frontend/src/drawing/cut.ts`). While rubbing, the rub
+is only drawn over the page. When the pointer lifts, each stroke, shape or fill the rub
+touched is turned into its outline, the rub's area is taken out of it (Clipper2), and
+the item is replaced by one **fill** per piece left, keeping its `t`, as one undo step.
+The pieces are ordinary items, so a gap moves with the ink and each piece moves on its
+own, and a rub can bite into the edge of a thick stroke. Ink stays a compact centre
+line until it is rubbed. If two people rub the same item at the same moment, both
+replace it, so one rub's gap can come back (the same last-writer-wins trade as
+elsewhere, just visible as ink).
 
 ## Sync model: one item, one write
 

@@ -7,6 +7,9 @@ export const LIMITS = {
   maxPages: 20,
   /** Points in one stroke. Longer strokes are split into several by the browser. */
   maxStrokePoints: 2000,
+  /** Rings (an outline and its holes), and points in all of them, in one fill. */
+  maxFillRings: 100,
+  maxFillPoints: 5000,
   /** Items (strokes, shapes, stickies, text) on one board. */
   maxBoardItems: 10_000,
   /** Stored size of one board, in bytes of JSON. Everyone who opens the board downloads it. */

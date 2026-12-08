@@ -1,7 +1,7 @@
 // Drawing ink and shapes on a canvas 2D context. Stickies and text boxes are HTML on
 // top of the canvas, so they are not drawn here.
 
-import { byDrawingOrder, type Item, type Shape, type Stroke } from '@grooveboard/shared'
+import { byDrawingOrder, type Fill, type Item, type Shape, type Stroke } from '@grooveboard/shared'
 
 export const HIGHLIGHTER_ALPHA = 0.35
 export const LASER_FADE_MS = 1000
@@ -16,9 +16,11 @@ export function drawItems(ctx: CanvasRenderingContext2D, items: Item[]) {
 export function drawItem(ctx: CanvasRenderingContext2D, item: Item) {
   if (item.kind === 'stroke') drawStroke(ctx, item)
   else if (item.kind === 'shape') drawShape(ctx, item)
+  else if (item.kind === 'fill') drawFill(ctx, item)
 }
 
-type Ink = Pick<Stroke, 'tool' | 'color' | 'size' | 'pts'>
+/** A stroke, or a pixel-eraser rub in progress (which cuts through what is beneath it). */
+type Ink = Pick<Stroke, 'color' | 'size' | 'pts'> & { tool: Stroke['tool'] | 'eraser' }
 
 export function drawStroke(ctx: CanvasRenderingContext2D, s: Ink) {
   const p = s.pts
@@ -44,6 +46,20 @@ export function drawStroke(ctx: CanvasRenderingContext2D, s: Ink) {
   }
   ctx.lineTo(p[p.length - 2], p[p.length - 1])
   ctx.stroke()
+}
+
+/** What is left of rubbed-out ink: its outline, filled. */
+export function drawFill(ctx: CanvasRenderingContext2D, f: Pick<Fill, 'tool' | 'color' | 'rings'>) {
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.globalAlpha = f.tool === 'highlighter' ? HIGHLIGHTER_ALPHA : 1
+  ctx.fillStyle = f.color
+  ctx.beginPath()
+  for (const r of f.rings) {
+    ctx.moveTo(r[0], r[1])
+    for (let i = 2; i + 1 < r.length; i += 2) ctx.lineTo(r[i], r[i + 1])
+    ctx.closePath()
+  }
+  ctx.fill('evenodd')
 }
 
 export function drawShape(ctx: CanvasRenderingContext2D, s: Pick<Shape, 'shape' | 'color' | 'size' | 'x1' | 'y1' | 'x2' | 'y2'>) {

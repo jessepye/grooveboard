@@ -107,6 +107,18 @@ function points(v: unknown, maxCoords: number): number[] {
   return pts.map((p, i) => (i % 2 === 0 ? cx(p) : cy(p)))
 }
 
+/** A fill's rings: each closed (3 or more points), all of them within the limits. */
+function rings(v: unknown): number[][] {
+  if (!Array.isArray(v) || v.length < 1 || v.length > LIMITS.maxFillRings) fail('rings must hold 1 to ' + LIMITS.maxFillRings + ' rings')
+  let total = 0
+  return (v as unknown[]).map(r => {
+    const ring = Array.isArray(r) && r.length >= 6 ? r : fail('a ring needs 3 or more points')
+    total += ring.length
+    if (total > LIMITS.maxFillPoints * 2) fail('too many points in a fill')
+    return points(ring, LIMITS.maxFillPoints * 2)
+  })
+}
+
 function times(o: Obj, now: number) {
   const latest = now + LIMITS.maxClockSkewMs
   return { t: int(o.t, 't', 1, latest), u: int(o.u, 'u', 1, latest) }
@@ -132,6 +144,13 @@ export function parseItem(v: unknown, now: number): Item {
         color: color(o.color),
         size: num(o.size, 'size', 0.5, LIMITS.maxSize),
         x1: cx(o.x1), y1: cy(o.y1), x2: cx(o.x2), y2: cy(o.y2),
+      }
+    case 'fill':
+      return {
+        kind: 'fill', ...base,
+        tool: oneOf(o.tool, 'tool', INK_TOOLS),
+        color: color(o.color),
+        rings: rings(o.rings),
       }
     case 'sticky':
       return {

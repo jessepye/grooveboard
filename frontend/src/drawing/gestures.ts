@@ -10,6 +10,7 @@ import {
   type Item, type LiveInk, type ShapeKind, type Sticky, type Stroke, type TextBox,
 } from '@grooveboard/shared'
 import { appendPoint, hitItem, roundCoord } from '../lib/geometry'
+import { cutItem, prepareRub } from './cut'
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'sticky' | 'text' | 'shape' | 'laser'
 export type ColorTool = 'pen' | 'highlighter' | 'shape' | 'text'
@@ -44,7 +45,7 @@ export interface GestureTarget {
 }
 
 export type Preview =
-  | { kind: 'ink'; tool: Stroke['tool']; color: string; size: number; pts: number[] }
+  | { kind: 'ink'; tool: Stroke['tool'] | 'eraser'; color: string; size: number; pts: number[] }
   | { kind: 'shape'; shape: ShapeKind; color: string; size: number; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'laser'; pts: number[]; times: number[] }
 
@@ -71,7 +72,7 @@ export function startGesture(target: GestureTarget, s: ToolSettings, x: number, 
       return inkGesture(target, s.tool, s.colors[s.tool], s.tool === 'highlighter' ? s.sizes.highlighter * 4 : s.sizes.pen, x, y)
     case 'eraser':
       return s.eraserMode === 'pixel'
-        ? { ...inkGesture(target, 'eraser', '#000000', s.sizes.eraser * 3, x, y), kind: 'erase-pixel' }
+        ? pixelEraser(target, s.sizes.eraser * 3, x, y)
         : strokeEraser(target, s.sizes.eraser, x, y)
     case 'shape':
       return shapeGesture(target, s.shape, s.colors.shape, s.sizes.shape, x, y)
@@ -123,6 +124,42 @@ function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, 
       liveSent = from + chunk.length
       return { id, tool, color, size, pts: chunk }
     },
+  }
+}
+
+/** Rubs out what it passes over. While rubbing, `preview` is drawn over the page to cut
+ * through the ink on screen; when the pointer lifts, every item the rub touched is
+ * replaced by the pieces left of it (cut.ts). Ink drawn after the rub began is left alone. */
+function pixelEraser(target: GestureTarget, size: number, x: number, y: number): Gesture {
+  const began = target.nextTime()
+  const pts: number[] = []
+  appendPoint(pts, x, y, 0)
+  return {
+    kind: 'erase-pixel',
+    preview: { kind: 'ink', tool: 'eraser', color: '#000000', size, pts },
+    selected: null,
+    move(mx, my) {
+      appendPoint(pts, mx, my, MIN_POINT_DISTANCE)
+    },
+    end() {
+      const rub = prepareRub(pts, size)
+      const removed: string[] = []
+      const added: Item[] = []
+      let u = 0
+      for (const item of target.items()) {
+        if (item.t >= began) continue
+        u ||= target.nextTime()
+        const pieces = cutItem(item, rub, newItemId, u)
+        if (!pieces) continue
+        removed.push(item.id)
+        added.push(...pieces)
+      }
+      const group = newItemId()
+      if (added.length) target.add(target.page, added, { group })
+      if (removed.length) target.remove(target.page, removed, { group })
+    },
+    cancel() {},
+    takeLive: () => null,
   }
 }
 
@@ -248,6 +285,8 @@ export function translateItem(item: Item, dx: number, dy: number): Item {
   switch (item.kind) {
     case 'stroke':
       return { ...item, pts: item.pts.map((v, i) => roundCoord(v + (i % 2 ? dy : dx))) }
+    case 'fill':
+      return { ...item, rings: item.rings.map(r => r.map((v, i) => roundCoord(v + (i % 2 ? dy : dx)))) }
     case 'shape':
       return { ...item, x1: roundCoord(item.x1 + dx), y1: roundCoord(item.y1 + dy), x2: roundCoord(item.x2 + dx), y2: roundCoord(item.y2 + dy) }
     case 'sticky':
@@ -260,13 +299,16 @@ export function translateItem(item: Item, dx: number, dy: number): Item {
 export function itemBounds(item: Item): { x: number; y: number; w: number; h: number } {
   const box = (x1: number, y1: number, x2: number, y2: number, pad: number) => ({ x: x1 - pad, y: y1 - pad, w: x2 - x1 + 2 * pad, h: y2 - y1 + 2 * pad })
   switch (item.kind) {
-    case 'stroke': {
+    case 'stroke':
+    case 'fill': {
       let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
-      for (let i = 0; i + 1 < item.pts.length; i += 2) {
-        x1 = Math.min(x1, item.pts[i]); x2 = Math.max(x2, item.pts[i])
-        y1 = Math.min(y1, item.pts[i + 1]); y2 = Math.max(y2, item.pts[i + 1])
+      for (const p of item.kind === 'stroke' ? [item.pts] : item.rings) {
+        for (let i = 0; i + 1 < p.length; i += 2) {
+          x1 = Math.min(x1, p[i]); x2 = Math.max(x2, p[i])
+          y1 = Math.min(y1, p[i + 1]); y2 = Math.max(y2, p[i + 1])
+        }
       }
-      return box(x1, y1, x2, y2, item.size / 2)
+      return box(x1, y1, x2, y2, item.kind === 'stroke' ? item.size / 2 : 0)
     }
     case 'shape':
       return box(Math.min(item.x1, item.x2), Math.min(item.y1, item.y2), Math.max(item.x1, item.x2), Math.max(item.y1, item.y2), item.size / 2)

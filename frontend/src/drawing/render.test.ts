@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { Item, Shape, Stroke } from '@grooveboard/shared'
-import { drawItem, drawItems, laserAlpha, arrowHead } from './render'
+import type { Fill, Item, Shape, Stroke } from '@grooveboard/shared'
+import { drawItem, drawItems, drawStroke, laserAlpha, arrowHead } from './render'
 
 // A fake 2D context that records what was drawn.
 function fakeCtx() {
@@ -51,8 +51,26 @@ describe('drawItem', () => {
     drawItem(hl.ctx, stroke({ tool: 'highlighter' }))
     expect(hl.calls).toContain('globalAlpha=0.35')
     const er = fakeCtx()
-    drawItem(er.ctx, stroke({ tool: 'eraser' }))
+    drawStroke(er.ctx, { ...stroke(), tool: 'eraser' })
     expect(er.calls).toContain('globalCompositeOperation=destination-out')
+  })
+
+  it('fills what is left of rubbed-out ink, holes and all', () => {
+    const fill: Fill = {
+      id: 'fill001', t: 1, u: 1, kind: 'fill', tool: 'highlighter', color: '#F8E16C',
+      rings: [[0, 0, 100, 0, 100, 100, 0, 100], [40, 40, 60, 40, 60, 60]],
+    }
+    const { ctx, calls } = fakeCtx()
+    drawItem(ctx, fill)
+    expect(calls).toContain('globalCompositeOperation=source-over')
+    expect(calls).toContain('globalAlpha=0.35')
+    expect(calls).toContain('fillStyle=#F8E16C')
+    expect(calls.filter(c => c.startsWith('moveTo'))).toEqual(['moveTo(0,0)', 'moveTo(40,40)'])
+    expect(calls).toContain('closePath()')
+    expect(calls).toContain('fill(evenodd)')
+    const pen = fakeCtx()
+    drawItem(pen.ctx, { ...fill, tool: 'pen' })
+    expect(pen.calls).toContain('globalAlpha=1')
   })
 
   it('draws shapes', () => {
