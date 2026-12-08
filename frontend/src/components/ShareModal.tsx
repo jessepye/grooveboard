@@ -27,7 +27,7 @@ export function ShareModal({ title, url, onClose }: ShareModalProps) {
   }
 
   return (
-    <Modal title="Share board" subtitle={title || 'Untitled board'} onClose={onClose}>
+    <Modal title="Share board" subtitle={title} onClose={onClose}>
       <div className="gb-link-row">
         <div className="gb-link-box">
           <Icon name="globe" size={14} />

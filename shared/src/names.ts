@@ -43,3 +43,28 @@ export const isPeerColor = (c: unknown): c is string => typeof c === 'string' &&
 /** "Happy Panda" → "HP". */
 export const initials = (name: string): string =>
   name.split(' ').map(w => w[0] ?? '').join('').slice(0, 2).toUpperCase()
+
+// Boards nobody has named yet get a name made from their id ("Sunny Canyon"), so a list
+// of boards isn't a wall of "Untitled board". It is worked out from the id rather than
+// stored, so every untitled board already has one and everyone sees the same name.
+
+export const BOARD_PLACES = [
+  'Canyon', 'Meadow', 'Island', 'Galaxy', 'Garden', 'Harbor', 'Jungle', 'Lagoon',
+  'Valley', 'Volcano', 'Forest', 'Glacier', 'Comet', 'Desert', 'Prairie', 'Reef',
+  'Orbit', 'Summit', 'Tundra', 'Rainbow', 'Cavern', 'Canvas', 'Studio', 'Workshop',
+] as const
+
+/** A small, stable hash (FNV-1a) of a string. */
+function hash(s: string): number {
+  let h = 0x811c9dc5
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193)
+  return h >>> 0
+}
+
+export function defaultBoardTitle(boardId: string): string {
+  const h = hash(boardId.toLowerCase())
+  return `${ADJECTIVES[h % ADJECTIVES.length]} ${BOARD_PLACES[Math.floor(h / ADJECTIVES.length) % BOARD_PLACES.length]}`
+}
+
+/** The name to show for a board: its title, or its made-up name when it has none. */
+export const boardTitle = (title: string, boardId: string): string => title || defaultBoardTitle(boardId)

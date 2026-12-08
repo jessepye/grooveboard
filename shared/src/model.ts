@@ -108,7 +108,7 @@ export interface PagedItem {
 }
 
 export interface BoardMeta {
-  /** Empty means "Untitled board". */
+  /** Empty means unnamed: the app shows defaultBoardTitle(id) (names.ts) instead. */
   title: string
   pages: number
   background: Background

@@ -4,7 +4,7 @@
 // selection, open panels).
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { LIMITS, STAMP_KINDS, type Background } from '@grooveboard/shared'
+import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, type Background } from '@grooveboard/shared'
 import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
@@ -81,8 +81,8 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   }, [boardId, status, board.meta.title])
 
   useEffect(() => {
-    document.title = `${board.meta.title || 'Untitled board'} · GrooveBoard`
-  }, [board.meta.title])
+    document.title = `${boardTitle(board.meta.title, boardId)} · GrooveBoard`
+  }, [board.meta.title, boardId])
 
   const goToPage = useCallback((p: number) => {
     setPage(Math.max(0, Math.min(pages - 1, p)))
@@ -166,6 +166,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
 
       <TopBar
         title={board.meta.title}
+        defaultTitle={defaultBoardTitle(boardId)}
         onTitle={title => session.setMeta({ title })}
         status={status === 'room-full' ? 'offline' : status}
         pending={snapshot.pending}
@@ -208,7 +209,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
 
       {snapshot.notice && <Toast notice={snapshot.notice} onDismiss={() => session.dismissNotice()} />}
 
-      {panel === 'share' && <ShareModal title={board.meta.title} url={boardUrl(boardId)} onClose={closePanel} />}
+      {panel === 'share' && <ShareModal title={boardTitle(board.meta.title, boardId)} url={boardUrl(boardId)} onClose={closePanel} />}
       {panel === 'settings' && (
         <SettingsModal
           prefs={prefs}
