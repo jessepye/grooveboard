@@ -40,6 +40,6 @@ Remaining: the one-time AWS setup in `infra/README.md`, the first deploy, and ch
 
 ## Later phases (sketch)
 
-- **Phase 2: Scale and durability.** Memorable board URLs. Board history and restore. If per-message pricing becomes the main cost, compare a small always-on WebSocket service (Fargate or EC2) against API Gateway at the usage seen. Initial monetization (no ads before accounts; see the audience decision above).
+- **Phase 2: Scale and durability.** Memorable board URLs. Board history and restore. If per-message pricing becomes the main cost, compare a small always-on WebSocket service (Lightsail, EC2 or Fargate) against API Gateway at the usage seen (notes in `todo.md`, Someday). Initial monetization (no ads before accounts; see the audience decision above).
 - **Phase 3: Accounts and a paid tier.** Optional sign-in (Cognito or a hosted provider), saved boards, a dashboard, and a subscription (Stripe or Paddle).
 - **Phase 4: Production readiness.** Observability (structured logs are in; metrics, tracing), performance work, WAF, security audits, cost review.

@@ -66,6 +66,7 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 - Board history and restore
 - Accounts, saved boards, user defaults (Cognito or a hosted provider)
 - Monetization (no ads before accounts)
+- Move the realtime service to one small always-on server (Lightsail, ~$5–12/month flat; EC2 later if needed), when real use makes API Gateway's per-message bill the main cost. API Gateway bills every copy sent to the others on a board, so a class of 25 costs ~$1–1.50 an hour, and one class a day would reach the $50/month breaker. On a server the messages are free. Small change: `backend/src/local/server.ts` already runs the same `app.ts` on `ws`; add Caddy for HTTPS on `ws.grooveboard.online` and a systemd service; keep S3 + CloudFront and DynamoDB (boards stay in DynamoDB, so moving again is a DNS change). Break-even ~5–10 class-hours a month. Serverless stays while traffic is near zero (Dec 2026). Alternative to compare: Cloudflare Durable Objects (outgoing WebSocket messages free).
 - Metrics and tracing (logs are structured JSON already)
 - Images on the board
 - More page sizes (A4, square) from the prototype
