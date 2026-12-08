@@ -16,7 +16,7 @@ npm workspaces (root `package.json`), Node 26 (`.nvmrc`; `engines` + `engine-str
 - `infra/` — `template.yaml` (SAM: S3 + CloudFront site, API Gateway WebSocket API, Lambdas, DynamoDB, ACM, Route 53, breaker), `deploy.sh` (settings live here), `github-deploy-role.yaml` (OIDC role trusting only `main`), `README.md` (setup, breaker, costs).
 - `.github/workflows/` — `ci.yml` (every push: lint, types, tests with DynamoDB Local, builds, cfn-lint), `deploy.yml` (merge to `main` deploys, once `AWS_DEPLOY_ROLE_ARN` is set), `breaker.yml` (status/off/on by hand).
 - `grooveboard-claude-design/` — the original **design prototype** (open `GrooveBoard.html`; React UMD + in-browser Babel). Reference only; not built or deployed.
-- `docs/` — architecture, roadmap, todo, llm-guidelines.
+- `docs/` — architecture, roadmap, todo.
 
 The repository is public: never commit the AWS account ID, credentials, or personal details (deploy logs mask the account ID; the role ARN and notify email are GitHub secrets).
 
@@ -86,18 +86,7 @@ Deploy (normally GitHub Actions does this on merge to `main`; setup in `infra/RE
 ./infra/deploy.sh      # needs AWS credentials, the AWS CLI and the SAM CLI
 ```
 
-## Development Guidelines
-
-### Test-Driven Development
-When real (non-prototype) code is added, follow TDD: write tests before implementation. Per `docs/llm-guidelines.md`, this is a hard project rule.
-
-### Code Style
-- TypeScript with strict mode
-- React functional components with hooks
-- Props interfaces for all components
-- camelCase for variables/functions, PascalCase for components
-
-### Patterns to keep
+## Patterns to keep
 
 1. **Board state lives in `BoardSession`**, not React; `Whiteboard` holds only what's local (tool, page, zoom, selection, panels); children get props.
 2. **Logical vs screen coordinates** — items are stored in page units (1100×850); the page is `transform: scale()`d, and pointer positions are divided back.
