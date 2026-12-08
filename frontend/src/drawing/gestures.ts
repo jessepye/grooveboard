@@ -22,6 +22,8 @@ export interface ToolSettings {
   eraserMode: EraserMode
   shape: ShapeKind
   colors: Record<ColorTool, string>
+  /** The color of new sticky notes. */
+  stickyColor: string
   sizes: Record<SizeTool, number>
 }
 
@@ -30,6 +32,7 @@ export const DEFAULT_SETTINGS: ToolSettings = {
   eraserMode: 'pixel',
   shape: 'rect',
   colors: { pen: '#2A2118', highlighter: '#F8E16C', shape: '#2A2118', text: '#2A2118' },
+  stickyColor: '#FFE066',
   sizes: { pen: 4, highlighter: 5, eraser: 8, shape: 4, text: 28 },
 }
 
@@ -321,15 +324,22 @@ export function itemBounds(item: Item): { x: number; y: number; w: number; h: nu
   }
 }
 
-export const STICKY_COLORS = ['#FFE066', '#FFB23F', '#F08AB8', '#5DD0A8', '#4FB3E8', '#C9A8F0']
+export const STICKY_COLORS = [
+  { name: 'Lemon', value: '#FFE066' },
+  { name: 'Mango', value: '#FFB23F' },
+  { name: 'Bubblegum', value: '#F08AB8' },
+  { name: 'Mint', value: '#5DD0A8' },
+  { name: 'Sky', value: '#4FB3E8' },
+  { name: 'Lavender', value: '#C9A8F0' },
+]
 
 /** A new, empty sticky note centered where you tapped, kept on the page. */
-export function newSticky(x: number, y: number, t: number, random = Math.random): Sticky {
+export function newSticky(x: number, y: number, color: string, t: number, random = Math.random): Sticky {
   return {
     id: newItemId(), t, u: t, kind: 'sticky',
     x: roundCoord(clamp(x - STICKY_SIZE / 2, 0, PAGE_WIDTH - STICKY_SIZE)),
     y: roundCoord(clamp(y - STICKY_SIZE / 2, 0, PAGE_HEIGHT - STICKY_SIZE)),
-    color: STICKY_COLORS[Math.floor(random() * STICKY_COLORS.length)],
+    color,
     rot: Math.round((random() - 0.5) * 40) / 10,
     text: '',
   }

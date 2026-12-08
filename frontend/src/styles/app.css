@@ -130,6 +130,12 @@ button:disabled { cursor: default; }
 .gb-sticky textarea { width: 100%; height: 100%; border: 0; padding: 0; background: transparent; font: inherit; color: inherit; resize: none; outline: none; user-select: text; -webkit-user-select: text; }
 .gb-sticky textarea::placeholder { color: rgba(31,29,26,0.45); }
 .gb-sticky .gb-delete-btn { top: -14px; right: -14px; }
+.gb-sticky-colors {
+  position: absolute; left: 50%; top: calc(100% + 12px); transform: translateX(-50%); display: flex; gap: 6px; padding: 6px;
+  border-radius: 999px; background: var(--gb-paper); border: var(--gb-stroke); box-shadow: var(--gb-shadow-sm); z-index: 5; cursor: default;
+}
+.gb-sticky-swatch { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--gb-ink); padding: 0; }
+.gb-sticky-swatch[aria-pressed="true"] { outline: 2px solid var(--gb-ink); outline-offset: 2px; }
 
 /* ── Text box ── */
 .gb-text { position: absolute; padding: 2px 4px; border-radius: 4px; touch-action: none; cursor: move; line-height: 1.25; font-weight: 600; }

@@ -39,6 +39,19 @@ describe('Toolbar', () => {
     expect(screen.queryByRole('button', { name: /tomato/i })).not.toBeInTheDocument()
   })
 
+  it('picks the color of new sticky notes', async () => {
+    const spy = vi.fn()
+    render(<Harness spy={spy} />)
+    await userEvent.click(screen.getByRole('button', { name: /sticky note/i }))
+    // Picking the sticky tool doesn't open the picker; tapping it again does.
+    expect(screen.queryByRole('button', { name: /mint/i })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /sticky note/i }))
+    expect(screen.queryByRole('slider', { name: /size/i })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /mint/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ stickyColor: '#5DD0A8' }))
+    expect(screen.queryByRole('button', { name: /mint/i })).not.toBeInTheDocument()
+  })
+
   it('changes the size', async () => {
     const spy = vi.fn()
     render(<Harness spy={spy} />)

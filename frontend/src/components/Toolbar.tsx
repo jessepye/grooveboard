@@ -3,7 +3,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { ShapeKind } from '@grooveboard/shared'
-import type { ColorTool, SizeTool, Tool, ToolSettings } from '../drawing/gestures'
+import { STICKY_COLORS, type ColorTool, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
 import type { ToolbarPosition } from '../lib/prefs'
 import { Icon, type IconName } from './Icon'
 import { COLORS, TOOLS } from './constants'
@@ -20,7 +20,7 @@ const SIZE_RANGE: Record<SizeTool, [number, number]> = {
 }
 
 const isColorTool = (t: Tool): t is ColorTool => t === 'pen' || t === 'highlighter' || t === 'shape' || t === 'text'
-const hasPopover = (t: Tool) => isColorTool(t) || t === 'eraser'
+const hasPopover = (t: Tool) => isColorTool(t) || t === 'eraser' || t === 'sticky'
 
 interface ToolbarProps {
   settings: ToolSettings
@@ -82,12 +82,16 @@ export function Toolbar({ settings, onChange, position, onClearPage }: ToolbarPr
             >
               <Icon name={t.id} size={22} />
               {isColorTool(t.id) && <span className="gb-tool-color" style={{ background: settings.colors[t.id] }} />}
+              {t.id === 'sticky' && <span className="gb-tool-color" style={{ background: settings.stickyColor }} />}
               {t.id === 'eraser' && active && (
                 <span className="gb-tool-mode" style={{ background: settings.eraserMode === 'stroke' ? 'var(--gb-tomato)' : 'var(--gb-mango)' }} />
               )}
             </button>
             {open === t.id && active && isColorTool(t.id) && (
               <ColorPopover tool={t.id} settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
+            )}
+            {open === 'sticky' && t.id === 'sticky' && active && (
+              <StickyPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
             )}
             {open === 'eraser' && t.id === 'eraser' && active && (
               <EraserPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
@@ -164,6 +168,30 @@ function ColorPopover({ tool, settings, onChange, onDone }: PopoverProps & { too
         />
         <output>{size}</output>
       </label>
+    </div>
+  )
+}
+
+function StickyPopover({ settings, onChange, onDone }: PopoverProps) {
+  return (
+    <div className="gb-popover" role="dialog" aria-label="Sticky note options">
+      <div className="gb-label" style={{ padding: '2px 4px 6px' }}>Sticky note color</div>
+      <div className="gb-swatches">
+        {STICKY_COLORS.map(c => (
+          <button
+            key={c.value}
+            className="gb-swatch"
+            aria-label={c.name}
+            title={c.name}
+            aria-pressed={settings.stickyColor === c.value}
+            style={{ background: c.value }}
+            onClick={() => {
+              onChange({ ...settings, stickyColor: c.value })
+              onDone()
+            }}
+          />
+        ))}
+      </div>
     </div>
   )
 }
