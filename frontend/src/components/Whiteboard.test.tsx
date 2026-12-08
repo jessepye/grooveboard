@@ -80,6 +80,30 @@ describe('Whiteboard', () => {
     await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { kind: 'sticky', text: 'Hi!' } })))
   })
 
+  it('places a sticky note in the color picked for sticky notes', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.click(screen.getByRole('button', { name: /sticky note/i }))
+    await userEvent.click(screen.getByRole('button', { name: /sticky note/i }))
+    await userEvent.click(screen.getByRole('button', { name: /sky/i }))
+    fireEvent.pointerDown(screen.getByTestId('page'), { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    expect(sentOfType('add')[0]).toMatchObject({ items: [{ kind: 'sticky', color: '#4FB3E8' }] })
+  })
+
+  it('recolors a selected sticky note, and undo puts the color back', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join([{ page: 0, item: { id: 'sticky001', t: 1, u: 1, kind: 'sticky', x: 10, y: 10, color: '#FFE066', rot: 1, text: 'Hello there' } }]))
+    expect(screen.queryByRole('button', { name: /note color: mint/i })).not.toBeInTheDocument()
+    fireEvent.pointerDown(screen.getByRole('group', { name: /sticky note: hello there/i }), { clientX: 50, clientY: 50, button: 0, pointerType: 'mouse', pointerId: 1 })
+    expect(screen.getByRole('button', { name: /note color: lemon/i })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /note color: mint/i }))
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { id: 'sticky001', color: '#5DD0A8', text: 'Hello there' } })))
+    expect(screen.getByRole('button', { name: /note color: mint/i })).toHaveAttribute('aria-pressed', 'true')
+    act(() => (document.activeElement as HTMLElement | null)?.blur())
+    await userEvent.keyboard('{Control>}z{/Control}')
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { id: 'sticky001', color: '#FFE066' } })))
+  })
+
   it('switches tools from the keyboard, but not while typing', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())

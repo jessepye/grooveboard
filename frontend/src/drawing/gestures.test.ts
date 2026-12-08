@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STICKY_SIZE, type Item, type LiveInk, type Shape, type Stroke } from '@grooveboard/shared'
 import {
-  DEFAULT_SETTINGS, itemBounds, newSticky, newText, startGesture, translateItem,
+  DEFAULT_SETTINGS, STICKY_COLORS, itemBounds, newSticky, newText, startGesture, translateItem,
   type GestureTarget, type ToolSettings,
 } from './gestures'
 
@@ -267,7 +267,7 @@ describe('helpers', () => {
     expect((translateItem(line('a00001', [0, 0, 1, 1]), 5, 6) as Stroke).pts).toEqual([5, 6, 6, 7])
     const shape: Shape = { id: 'shape01', t: 1, u: 1, kind: 'shape', shape: 'rect', color: '#000000', size: 2, x1: 0, y1: 0, x2: 10, y2: 10 }
     expect(translateItem(shape, 1, 2)).toMatchObject({ x1: 1, y1: 2, x2: 11, y2: 12 })
-    expect(translateItem(newSticky(100, 100, 1), 10, 0)).toMatchObject({ x: 100 - STICKY_SIZE / 2 + 10 })
+    expect(translateItem(newSticky(100, 100, '#FFE066', 1), 10, 0)).toMatchObject({ x: 100 - STICKY_SIZE / 2 + 10 })
   })
 
   it('itemBounds includes the line width', () => {
@@ -275,11 +275,15 @@ describe('helpers', () => {
   })
 
   it('newSticky is centered where you tap, inside the page, slightly tilted', () => {
-    const s = newSticky(5, PAGE_HEIGHT, 42)
+    const s = newSticky(5, PAGE_HEIGHT, '#5DD0A8', 42)
     expect(s.x).toBeGreaterThanOrEqual(0)
     expect(s.y + STICKY_SIZE).toBeLessThanOrEqual(PAGE_HEIGHT)
     expect(Math.abs(s.rot)).toBeLessThanOrEqual(3)
-    expect(s).toMatchObject({ kind: 'sticky', t: 42, u: 42, text: '' })
+    expect(s).toMatchObject({ kind: 'sticky', t: 42, u: 42, text: '', color: '#5DD0A8' })
+  })
+
+  it('the default sticky color is one of the sticky colors', () => {
+    expect(STICKY_COLORS.map(c => c.value)).toContain(DEFAULT_SETTINGS.stickyColor)
   })
 
   it('newText starts empty with the text color and size', () => {

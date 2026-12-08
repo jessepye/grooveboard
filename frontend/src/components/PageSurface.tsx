@@ -200,7 +200,7 @@ export function PageSurface(props: PageSurfaceProps) {
       // Keep the keyboard focus in the new note (no mousedown focus change).
       e.preventDefault()
       ;(document.activeElement as HTMLElement | null)?.blur?.()
-      const sticky = newSticky(x, y, session.clock.next())
+      const sticky = newSticky(x, y, s.stickyColor, session.clock.next())
       session.add(page, [sticky])
       setNewStickyId(sticky.id)
       onSelect(sticky.id)
