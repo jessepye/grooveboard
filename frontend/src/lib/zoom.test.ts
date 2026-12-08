@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anchorScroll, clampZoom, fitScale, floatingInsets, MAX_ZOOM, pinchZoom } from './zoom'
+import { anchorScroll, clampZoom, fitScale, floatingInsets, MAX_ZOOM, panPadding, pinchZoom } from './zoom'
 
 const rect = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
 
@@ -77,5 +77,21 @@ describe('anchorScroll', () => {
     // The page starts 50px from the left at the new scale; page x 100 at scale 2 is
     // 250px in, and should be at 130: scroll 120 further.
     expect(anchorScroll(10, 50, 100, 2, 130)).toBe(130)
+  })
+})
+
+describe('panPadding', () => {
+  const insets = { left: 90, right: 10, top: 60, bottom: 70 }
+
+  it('leaves just room for the controls at fit, so the fitted page does not move', () => {
+    expect(panPadding(insets, 400, 800, false)).toEqual(insets)
+  })
+
+  it('lets a zoomed-in page be panned until a quarter of the board is margin', () => {
+    expect(panPadding(insets, 400, 800, true)).toEqual({ left: 100, right: 100, top: 200, bottom: 200 })
+  })
+
+  it('never leaves less room than the controls need', () => {
+    expect(panPadding({ left: 300, right: 10, top: 10, bottom: 10 }, 400, 800, true)).toMatchObject({ left: 300, right: 100 })
   })
 })
