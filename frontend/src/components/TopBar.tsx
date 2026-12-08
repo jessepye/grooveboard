@@ -1,7 +1,7 @@
 // The bar across the top: boards drawer, board title, connection status, undo/redo,
-// who's here, share and settings.
+// who's here (tap to follow someone), share, help and settings.
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { initials, LIMITS, type Peer } from '@grooveboard/shared'
 import type { Status } from '../realtime/session'
 import { Icon } from './Icon'
@@ -19,17 +19,39 @@ interface TopBarProps {
   onRedo(): void
   me: { name: string; color: string }
   peers: Peer[]
+  /** The id of the person you're following, if any. */
+  following: string | null
+  /** Start (or stop) following someone. */
+  onFollow(id: string): void
   onBoards(): void
   onShare(): void
   onSettings(): void
+  onHelp(): void
 }
 
 const MAX_AVATARS = 5
 
 export function TopBar(props: TopBarProps) {
-  const { title, defaultTitle, onTitle, status, pending, canUndo, canRedo, onUndo, onRedo, me, peers, onBoards, onShare, onSettings } = props
+  const { title, defaultTitle, onTitle, status, pending, canUndo, canRedo, onUndo, onRedo, me, peers, following, onFollow, onBoards, onShare, onSettings, onHelp } = props
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
+  const [people, setPeople] = useState(false)
+  const peopleRef = useRef<HTMLDivElement>(null)
+
+  // Close the list of people when tapping elsewhere.
+  useEffect(() => {
+    if (!people) return
+    const onDown = (e: PointerEvent) => {
+      if (!peopleRef.current?.contains(e.target as Node)) setPeople(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPeople(false)
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [people])
 
   const commit = () => {
     setEditing(false)
@@ -103,17 +125,58 @@ export function TopBar(props: TopBarProps) {
           </button>
         </div>
 
-        <div className="gb-avatars gb-hide-small" aria-label={`${peers.length + 1} here`}>
-          <span className="gb-avatar" style={{ background: me.color }} title={`${me.name} (you)`}>{initials(me.name)}</span>
-          {shown.map(p => (
-            <span key={p.id} className="gb-avatar" style={{ background: p.color }} title={p.name}>{initials(p.name)}</span>
-          ))}
-          {more > 0 && <span className="gb-avatar gb-avatar-more" title={`${more} more`}>+{more}</span>}
+        <div className="gb-people" ref={peopleRef}>
+          <button
+            className="gb-avatars"
+            aria-label={`${peers.length + 1} here${peers.length ? ': tap to follow someone' : ''}`}
+            title={peers.length ? 'Who’s here: tap to follow someone' : 'Just you so far'}
+            aria-haspopup="true"
+            aria-expanded={people}
+            onClick={() => setPeople(o => !o)}
+          >
+            <span className="gb-avatar" style={{ background: me.color }} title={`${me.name} (you)`}>{initials(me.name)}</span>
+            {shown.map(p => (
+              <span key={p.id} className={`gb-avatar${p.id === following ? ' following' : ''}`} style={{ background: p.color }} title={p.name}>{initials(p.name)}</span>
+            ))}
+            {more > 0 && <span className="gb-avatar gb-avatar-more" title={`${more} more`}>+{more}</span>}
+          </button>
+          {people && (
+            <div className="gb-popover gb-people-list" role="dialog" aria-label="Who’s here">
+              <div className="gb-people-row">
+                <span className="gb-avatar" style={{ background: me.color }}>{initials(me.name)}</span>
+                <span className="gb-people-name">{me.name} (you)</span>
+              </div>
+              {peers.map(p => (
+                <div className="gb-people-row" key={p.id}>
+                  <span className="gb-avatar" style={{ background: p.color }}>{initials(p.name)}</span>
+                  <span className="gb-people-name">
+                    {p.name}
+                    {p.page !== undefined && <span className="gb-people-page">Page {p.page + 1}</span>}
+                  </span>
+                  <button
+                    className={`gb-btn gb-btn-small${p.id === following ? ' active' : ''}`}
+                    aria-pressed={p.id === following}
+                    aria-label={p.id === following ? `Stop following ${p.name}` : `Follow ${p.name}`}
+                    onClick={() => {
+                      onFollow(p.id)
+                      setPeople(false)
+                    }}
+                  >
+                    {p.id === following ? 'Following' : 'Follow'}
+                  </button>
+                </div>
+              ))}
+              {!peers.length && <p className="gb-people-hint">Share the link to draw together. You can follow anyone here to see the page they’re on.</p>}
+            </div>
+          )}
         </div>
 
         <button className="gb-btn" onClick={onShare} aria-label="Share" title="Share">
           <Icon name="share" size={14} />
           <span className="gb-hide-small">Share</span>
+        </button>
+        <button className="gb-btn gb-btn-icon" onClick={onHelp} aria-label="Help" title="Help (?)">
+          <span className="gb-help-mark" aria-hidden="true">?</span>
         </button>
         <button className="gb-btn gb-btn-icon" onClick={onSettings} aria-label="Settings" title="Settings">
           <Icon name="settings" size={16} />

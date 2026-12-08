@@ -1,7 +1,7 @@
 // A text box: drag to move it, tap to edit it. A new one is a draft until it has text:
 // others see it once you finish typing, and an empty one disappears.
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { LIMITS, type Item, type TextBox } from '@grooveboard/shared'
 import type { BoardSession } from '../realtime/session'
 import { Icon } from './Icon'
@@ -13,6 +13,11 @@ interface TextItemProps {
   session: BoardSession
   scale: number
   selected: boolean
+  /** Part of a selection of several items (the move tool's box shows around them all). */
+  grouped?: boolean
+  /** Whether the move tool's selection takes this press over (shift held, or part of
+   * a group): it is then left to reach the page. */
+  joinsSelection?(e: PointerEvent<HTMLElement>): boolean
   eraseOnTap: boolean
   /** A new text box not yet on the board. */
   draft?: boolean
@@ -20,7 +25,7 @@ interface TextItemProps {
   onSelect(id: string | null): void
 }
 
-export function TextItem({ item, page, session, scale, selected, eraseOnTap, draft, onDraftDone, onSelect }: TextItemProps) {
+export function TextItem({ item, page, session, scale, selected, grouped, joinsSelection, eraseOnTap, draft, onDraftDone, onSelect }: TextItemProps) {
   const [editing, setEditing] = useState(!!draft)
   const [draftText, setDraftText] = useState('')
   const textRef = useRef<HTMLTextAreaElement>(null)
@@ -58,7 +63,7 @@ export function TextItem({ item, page, session, scale, selected, eraseOnTap, dra
 
   return (
     <div
-      className={`gb-text${selected ? ' selected' : ''}`}
+      className={`gb-text${selected ? ' selected' : ''}${grouped ? ' grouped' : ''}`}
       style={{ left: item.x, top: item.y, color: item.color, fontSize: item.size, zIndex: dragging || editing ? 3 : undefined }}
       data-item={draft ? undefined : item.id}
       tabIndex={draft ? -1 : 0}
@@ -71,6 +76,7 @@ export function TextItem({ item, page, session, scale, selected, eraseOnTap, dra
           session.remove(page, [item.id])
           return
         }
+        if (joinsSelection?.(e)) return
         onSelect(item.id)
         handlers.onPointerDown(e)
       }}

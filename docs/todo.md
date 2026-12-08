@@ -73,6 +73,12 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 
 ## Done
 
+- Move tool works on groups (Dec 2026): drag a box to select, Shift+click to add or remove, drag to move, corners to resize, a handle to turn (rectangles, circles and stamps turned at an angle become fills; sticky notes and text stay upright). Ctrl+A selects the page. `update` now carries several items, so a group change is one message
+- Filled rectangles and circles (Dec 2026): Outline / Filled in the shape options; filled shapes are hit, selected and erased across their inside
+- Shape recognition (Dec 2026): a rough line, circle or box drawn with the pen and held still for a moment snaps to a clean shape
+- Follow mode (Dec 2026): tap the faces in the top bar to see who's here and on which page, and follow someone; the service keeps each connection's page for newcomers
+- Panning with a mouse (Dec 2026): Space+drag, middle-button drag, or dragging the grey mat; a help panel (`?`) explains moving around, the hidden tricks and the shortcuts
+
 - Initial design prototype committed (`grooveboard-claude-design/`, May 2026)
 - Roadmap drafted; reorganized to plan one milestone in detail (Oct 2026)
 - Zoom: Fit keeps the page clear of the toolbar and bars; a slider and pinch zoom from fit to 200%, never further out than fit (Dec 2026)

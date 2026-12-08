@@ -2,15 +2,19 @@
 // over one WebSocket per board. API Gateway passes every message to the realtime function.
 //
 // Browser → service                       Service → browser
-//   hello  {name, color}  once, on open      welcome {you, peers, meta}   reply to hello
+//   hello  {name, color, page?}  on open     welcome {you, peers, meta}   reply to hello
 //   add    {page, items}                     state   {items, done}        the board, in chunks
-//   update {page, item}                      add / update / del / meta    someone's change
+//   update {page, items}                     add / update / del / meta    someone's change
 //   del    {page, ids}                       join {peer} / leave {id}     who's here
-//   clear  {page}                            cursor {from, page, x, y}    where they point
-//   meta   {meta}                            live {from, page, ink}       ink being drawn
-//   cursor {page, x, y} | {page: null}       error {code, message}
-//   live   {page, ink}
+//   clear  {page}                            page {from, page}            the page they're on
+//   meta   {meta}                            cursor {from, page, x, y}    where they point
+//   cursor {page, x, y} | {page: null}       live {from, page, ink}       ink being drawn
+//   live   {page, ink}                       error {code, message}
+//   page   {page}   the page you're looking at (so others can follow you)
 //   ping   keeps the connection open (API Gateway closes it after 10 idle minutes)
+//
+// `update` carries several items so a group that is moved, resized or turned together
+// is one message (API Gateway bills per message), not one per item.
 //
 // `clear` is answered with `del` messages naming what was removed, sent to everyone
 // including the sender, so screens agree even when a stroke lands during the clear.
@@ -23,22 +27,23 @@ import { isFriendlyName, isPeerColor } from './names'
 import { isItemId } from './ids'
 import {
   BACKGROUNDS, INK_TOOLS, PAGE_HEIGHT, PAGE_WIDTH, SHAPE_KINDS, STAMP_KINDS,
-  type BoardMeta, type Item, type LiveInk, type PagedItem, type Peer,
+  type BoardMeta, type Item, type LiveInk, type PagedItem, type Peer, type Shape,
 } from './model'
 
 /** API Gateway refuses WebSocket messages over 128 KB. */
 export const MAX_MESSAGE_BYTES = 128 * 1024
 
 export type ClientMessage =
-  | { type: 'hello'; name: string; color: string }
+  | { type: 'hello'; name: string; color: string; page?: number }
   | { type: 'add'; page: number; items: Item[] }
-  | { type: 'update'; page: number; item: Item }
+  | { type: 'update'; page: number; items: Item[] }
   | { type: 'del'; page: number; ids: string[] }
   | { type: 'clear'; page: number }
   | { type: 'meta'; meta: Partial<BoardMeta> }
   | { type: 'cursor'; page: number; x: number; y: number }
   | { type: 'cursor'; page: null }
   | { type: 'live'; page: number; ink: LiveInk }
+  | { type: 'page'; page: number }
   | { type: 'ping' }
 
 export type ErrorCode =
@@ -52,10 +57,11 @@ export type ServerMessage =
   | { type: 'welcome'; you: string; peers: Peer[]; meta: BoardMeta }
   | { type: 'state'; items: PagedItem[]; done: boolean }
   | { type: 'add'; page: number; items: Item[] }
-  | { type: 'update'; page: number; item: Item }
+  | { type: 'update'; page: number; items: Item[] }
   | { type: 'del'; page: number; ids: string[] }
   | { type: 'meta'; meta: Partial<BoardMeta> }
   | { type: 'join'; peer: Peer }
+  | { type: 'page'; from: string; page: number }
   | { type: 'leave'; id: string }
   | { type: 'cursor'; from: string; page: number | null; x?: number; y?: number }
   | { type: 'live'; from: string; page: number; ink: LiveInk }
@@ -137,14 +143,19 @@ export function parseItem(v: unknown, now: number): Item {
         size: num(o.size, 'size', 0.5, LIMITS.maxSize),
         pts: points(o.pts, LIMITS.maxStrokePoints * 2),
       }
-    case 'shape':
-      return {
+    case 'shape': {
+      const shape: Shape = {
         kind: 'shape', ...base,
         shape: oneOf(o.shape, 'shape', SHAPE_KINDS),
         color: color(o.color),
         size: num(o.size, 'size', 0.5, LIMITS.maxSize),
         x1: cx(o.x1), y1: cy(o.y1), x2: cx(o.x2), y2: cy(o.y2),
       }
+      if (o.filled !== undefined && typeof o.filled !== 'boolean') fail('filled must be true or false')
+      // Only rectangles and circles have an inside to fill.
+      if (o.filled === true && (shape.shape === 'rect' || shape.shape === 'ellipse')) shape.filled = true
+      return shape
+    }
     case 'fill':
       return {
         kind: 'fill', ...base,
@@ -236,11 +247,14 @@ function toMessage(o: Obj, now: number): ClientMessage {
     case 'hello':
       if (!isFriendlyName(o.name)) fail('name must come from the name lists')
       if (!isPeerColor(o.color)) fail('color must come from the peer colors')
-      return { type: 'hello', name: o.name as string, color: o.color as string }
+      return {
+        type: 'hello', name: o.name as string, color: o.color as string,
+        ...(o.page === undefined ? {} : { page: page(o.page) }),
+      }
     case 'add':
       return { type: 'add', page: page(o.page), items: list(o.items, 'items', LIMITS.maxItemsPerMessage, i => parseItem(i, now)) }
     case 'update':
-      return { type: 'update', page: page(o.page), item: parseItem(o.item, now) }
+      return { type: 'update', page: page(o.page), items: list(o.items, 'items', LIMITS.maxItemsPerMessage, i => parseItem(i, now)) }
     case 'del':
       return { type: 'del', page: page(o.page), ids: list(o.ids, 'ids', LIMITS.maxIdsPerMessage, id) }
     case 'clear':
@@ -252,6 +266,8 @@ function toMessage(o: Obj, now: number): ClientMessage {
       return { type: 'cursor', page: page(o.page), x: cx(o.x), y: cy(o.y) }
     case 'live':
       return { type: 'live', page: page(o.page), ink: parseLive(o.ink) }
+    case 'page':
+      return { type: 'page', page: page(o.page) }
     case 'ping':
       return { type: 'ping' }
     default:

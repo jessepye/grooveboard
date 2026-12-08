@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STICKY_SIZE, type Item, type LiveInk, type Shape, type Stamp, type Stroke } from '@grooveboard/shared'
 import {
-  DEFAULT_SETTINGS, STICKY_COLORS, itemBounds, newSticky, newText, startGesture, translateItem,
+  DEFAULT_SETTINGS, HOLD_MS, STICKY_COLORS, itemBounds, newSticky, newText, startGesture, translateItem,
   type GestureTarget, type ToolSettings,
 } from './gestures'
 
@@ -9,7 +9,7 @@ class FakeTarget implements GestureTarget {
   page = 0
   board: Item[] = []
   adds: { items: Item[]; group?: string }[] = []
-  updates: { item: Item; before?: Item }[] = []
+  updates: { item: Item; before?: Item; group?: string }[] = []
   removes: { ids: string[]; group?: string }[] = []
   lives: LiveInk[] = []
   private time = 100
@@ -20,8 +20,8 @@ class FakeTarget implements GestureTarget {
     this.adds.push({ items, group: opts.group })
     this.board = [...this.board, ...items]
   }
-  update(_page: number, item: Item, opts: { before?: Item } = {}) {
-    this.updates.push({ item, before: opts.before })
+  update(_page: number, item: Item, opts: { before?: Item; group?: string } = {}) {
+    this.updates.push({ item, before: opts.before, group: opts.group })
     this.board = this.board.map(i => (i.id === item.id ? item : i))
   }
   remove(_page: number, ids: string[], opts: { group?: string } = {}) {
@@ -40,6 +40,8 @@ const settings = (over: Partial<ToolSettings> = {}): ToolSettings => ({ ...DEFAU
 const line = (id: string, pts: number[], over: Partial<Stroke> = {}): Stroke => ({
   id, t: 1, u: 1, kind: 'stroke', tool: 'pen', color: '#2A2118', size: 4, pts, ...over,
 })
+
+const newStickyAt = (id: string, x: number, y: number) => ({ ...newSticky(0, 0, '#FFE066', 1), id, x, y })
 
 let target: FakeTarget
 beforeEach(() => {
@@ -254,7 +256,7 @@ describe('move tool', () => {
     target.board = [below, above]
     const g = startGesture(target, settings({ tool: 'select' }), 50, 0, 0)!
     expect(g.kind).toBe('move')
-    expect(g.selected).toBe('above01')
+    expect(g.selection).toEqual(['above01'])
     g.move(60, 10, 1)
     g.move(70, 20, 2)
     expect(target.updates.every(u => !u.before)).toBe(true)
@@ -272,13 +274,137 @@ describe('move tool', () => {
     target.board = [line('only001', [0, 0, 100, 0])]
     const g = startGesture(target, settings({ tool: 'select' }), 50, 0, 0)!
     g.end(1)
-    expect(g.selected).toBe('only001')
+    expect(g.selection).toEqual(['only001'])
     expect(target.updates).toEqual([])
   })
 
-  it('selects nothing on empty paper', () => {
-    const g = startGesture(target, settings({ tool: 'select' }), 500, 500, 0)
-    expect(g?.selected ?? null).toBeNull()
+  it('selects nothing with a tap on empty paper', () => {
+    target.board = [line('only001', [0, 0, 100, 0])]
+    const g = startGesture(target, settings({ tool: 'select' }), 500, 500, 0, { selection: ['only001'] })!
+    g.end(1)
+    expect(g.selection).toEqual([])
+  })
+
+  it('drags a box on empty paper to select everything it touches', () => {
+    target.board = [line('in00001', [110, 110, 150, 150]), line('out0001', [600, 600, 650, 650]), newStickyAt('stk0001', 180, 180)]
+    const g = startGesture(target, settings({ tool: 'select' }), 100, 100, 0)!
+    expect(g.kind).toBe('marquee')
+    g.move(300, 300, 1)
+    expect(g.preview).toEqual({ kind: 'marquee', x1: 100, y1: 100, x2: 300, y2: 300 })
+    g.end(2)
+    expect(g.selection.sort()).toEqual(['in00001', 'stk0001'])
+    expect(target.updates).toEqual([])
+  })
+
+  it('adds to the selection with shift held', () => {
+    target.board = [line('a000001', [110, 110, 150, 150]), line('b000001', [600, 600, 650, 650])]
+    const box = startGesture(target, settings({ tool: 'select' }), 550, 550, 0, { selection: ['a000001'], shift: true })!
+    box.move(700, 700, 1)
+    box.end(2)
+    expect(box.selection.sort()).toEqual(['a000001', 'b000001'])
+    // Shift-tapping a selected item takes it out again.
+    const tap = startGesture(target, settings({ tool: 'select' }), 130, 130, 3, { selection: ['a000001', 'b000001'], shift: true })!
+    tap.end(4)
+    expect(tap.selection).toEqual(['b000001'])
+  })
+
+  it('drags the whole selection when you press on one of its items, as one undo step', () => {
+    target.board = [line('a000001', [100, 100, 200, 100]), line('b000001', [100, 300, 200, 300]), line('c000001', [500, 500, 600, 500])]
+    const g = startGesture(target, settings({ tool: 'select' }), 150, 100, 0, { selection: ['a000001', 'b000001'] })!
+    expect(g.selection).toEqual(['a000001', 'b000001'])
+    g.move(160, 120, 1)
+    g.end(2)
+    const final = target.updates.filter(u => u.before)
+    expect(final.map(u => u.item.id).sort()).toEqual(['a000001', 'b000001'])
+    expect(new Set(final.map(u => u.group)).size).toBe(1)
+    expect(final[0].group).toBeTruthy()
+    const moved = (id: string) => (target.board.find(i => i.id === id) as Stroke).pts
+    expect(moved('a000001')).toEqual([110, 120, 210, 120])
+    expect(moved('b000001')).toEqual([110, 320, 210, 320])
+    expect(moved('c000001')).toEqual([500, 500, 600, 500])
+  })
+
+  it('drags a group that holds a sticky note when the note is pressed', () => {
+    target.board = [line('a000001', [100, 100, 200, 100]), newStickyAt('stk0001', 400, 400)]
+    const g = startGesture(target, settings({ tool: 'select' }), 450, 450, 0, { selection: ['a000001', 'stk0001'], on: 'stk0001' })!
+    g.move(460, 450, 1)
+    g.end(2)
+    expect(target.board.find(i => i.id === 'stk0001')).toMatchObject({ x: 410, y: 400 })
+    expect((target.board.find(i => i.id === 'a000001') as Stroke).pts).toEqual([110, 100, 210, 100])
+  })
+
+  it('drags the selection by the empty space inside its box', () => {
+    target.board = [line('a000001', [100, 100, 200, 100]), line('b000001', [100, 300, 200, 300])]
+    const g = startGesture(target, settings({ tool: 'select' }), 150, 200, 0, { selection: ['a000001', 'b000001'] })!
+    expect(g.kind).toBe('move')
+  })
+
+  it('pressing an item outside the selection selects just that one', () => {
+    target.board = [line('a000001', [100, 100, 200, 100]), line('b000001', [100, 300, 200, 300])]
+    const g = startGesture(target, settings({ tool: 'select' }), 150, 300, 0, { selection: ['a000001'] })!
+    expect(g.selection).toEqual(['b000001'])
+  })
+
+  it('resizes the selection from a corner, keeping the opposite corner still', () => {
+    target.board = [line('a000001', [100, 100, 200, 200], { size: 1 })]
+    // The box is 99.5…200.5 both ways; pull its bottom-right corner out to twice the size.
+    const g = startGesture(target, settings({ tool: 'select' }), 200.5, 200.5, 0, { selection: ['a000001'], handle: 'se' })!
+    expect(g.kind).toBe('scale')
+    g.move(301.5, 301.5, 1)
+    g.end(2)
+    const s = target.board[0] as Stroke
+    // Twice as far from the corner that stayed still (99.5, 99.5).
+    expect(s.pts).toEqual([100.5, 100.5, 300.5, 300.5])
+    expect(s.size).toBe(2)
+    expect(target.updates.at(-1)!.before).toEqual(line('a000001', [100, 100, 200, 200], { size: 1 }))
+  })
+
+  it('never resizes the selection off the page or down to nothing', () => {
+    target.board = [line('a000001', [100, 100, 200, 200])]
+    const g = startGesture(target, settings({ tool: 'select' }), 202, 202, 0, { selection: ['a000001'], handle: 'se' })!
+    g.move(5000, 5000, 1)
+    expect(Math.max(...(target.board[0] as Stroke).pts)).toBeLessThanOrEqual(PAGE_HEIGHT)
+    g.move(-5000, -5000, 2)
+    expect(itemBounds(target.board[0]).w).toBeGreaterThan(5)
+  })
+
+  it('turns the selection around its middle with the rotate handle', () => {
+    target.board = [line('a000001', [100, 150, 200, 150], { size: 1 })]
+    // Middle (150, 150); the handle sits above it. Drag it round to the right: a quarter turn.
+    const g = startGesture(target, settings({ tool: 'select' }), 150, 100, 0, { selection: ['a000001'], handle: 'rotate' })!
+    expect(g.kind).toBe('rotate')
+    g.move(250, 150, 1)
+    expect(g.box).toMatchObject({ angle: Math.PI / 2 })
+    g.end(2)
+    expect((target.board[0] as Stroke).pts.map(Math.round)).toEqual([150, 100, 150, 200])
+  })
+
+  it('keeps a turned selection on the page when it fits', () => {
+    // A wide line near the top: stood on end around its middle it would poke out above the page.
+    target.board = [line('a000001', [100, 40, 500, 40], { size: 1 })]
+    const g = startGesture(target, settings({ tool: 'select' }), 300, 0, 0, { selection: ['a000001'], handle: 'rotate' })!
+    g.move(400, 40, 1)
+    g.end(2)
+    const b = itemBounds(target.board[0])
+    expect(b.y).toBeGreaterThanOrEqual(0)
+    expect(b.h).toBeGreaterThan(390)
+    expect(b.x + b.w / 2).toBeCloseTo(300, 0)
+  })
+
+  it('snaps to upright when turned close to it', () => {
+    target.board = [line('a000001', [100, 150, 200, 150], { size: 1 })]
+    const g = startGesture(target, settings({ tool: 'select' }), 150, 100, 0, { selection: ['a000001'], handle: 'rotate' })!
+    g.move(153, 50, 1) // a couple of degrees off
+    g.end(2)
+    expect(target.board[0]).toEqual(line('a000001', [100, 150, 200, 150], { size: 1, u: target.board[0].u }))
+  })
+
+  it('cancel puts everything back', () => {
+    target.board = [line('a000001', [100, 100, 200, 100])]
+    const g = startGesture(target, settings({ tool: 'select' }), 150, 100, 0)!
+    g.move(300, 300, 1)
+    g.cancel()
+    expect((target.board[0] as Stroke).pts).toEqual([100, 100, 200, 100])
   })
 
   it('keeps items on the page', () => {
@@ -288,6 +414,68 @@ describe('move tool', () => {
     g.end(2)
     const pts = (target.updates.at(-1)!.item as Stroke).pts
     expect(Math.max(pts[0], pts[2])).toBeLessThanOrEqual(PAGE_WIDTH)
+  })
+})
+
+describe('pen shape snapping', () => {
+  const circlePts = Array.from({ length: 61 }, (_, i) => [300 + 100 * Math.cos((i / 60) * Math.PI * 2), 300 + 100 * Math.sin((i / 60) * Math.PI * 2)])
+
+  it('turns a rough circle into a circle when the pen is held still at the end', () => {
+    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
+    expect(g.hold!(700)).toBe(false) // not held long enough yet
+    expect(g.hold!(610 + HOLD_MS)).toBe(true)
+    expect(g.preview).toMatchObject({ kind: 'shape', shape: 'ellipse' })
+    g.end(2000)
+    const [shape] = target.adds[0].items as Shape[]
+    expect(shape).toMatchObject({ kind: 'shape', shape: 'ellipse', color: DEFAULT_SETTINGS.colors.pen, size: DEFAULT_SETTINGS.sizes.pen })
+    expect(shape.filled).toBeUndefined()
+  })
+
+  it('uses the stroke’s id for the shape, so it replaces the ink others saw being drawn', () => {
+    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
+    const live = g.takeLive()!
+    g.hold!(5000)
+    g.end(5001)
+    expect(target.adds[0].items[0].id).toBe(live.id)
+  })
+
+  it('goes back to ink if the pen moves on after snapping', () => {
+    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
+    g.hold!(5000)
+    g.move(500, 500, 5100)
+    expect(g.preview).toMatchObject({ kind: 'ink' })
+    g.end(5200)
+    expect(target.adds[0].items[0].kind).toBe('stroke')
+  })
+
+  it('keeps a scribble as it was drawn', () => {
+    const g = startGesture(target, settings({ tool: 'pen' }), 100, 100, 0)!
+    ;[[200, 300], [300, 100], [400, 300]].forEach(([x, y], i) => g.move(x, y, i))
+    expect(g.hold!(5000)).toBe(false)
+    g.end(5001)
+    expect(target.adds[0].items[0].kind).toBe('stroke')
+  })
+
+  it('never snaps the highlighter', () => {
+    const g = startGesture(target, settings({ tool: 'highlighter' }), circlePts[0][0], circlePts[0][1], 0)!
+    circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
+    expect(g.hold?.(5000) ?? false).toBe(false)
+  })
+})
+
+describe('shape fill', () => {
+  it('fills new rectangles and circles when the fill is on, never lines', () => {
+    for (const shape of ['rect', 'ellipse', 'line'] as const) {
+      target = new FakeTarget()
+      const g = startGesture(target, settings({ tool: 'shape', shape, shapeFill: true }), 10, 10, 0)!
+      g.move(100, 80, 1)
+      if (shape !== 'line') expect(g.preview).toMatchObject({ filled: true })
+      g.end(2)
+      expect((target.adds[0].items[0] as Shape).filled).toBe(shape === 'line' ? undefined : true)
+    }
   })
 })
 

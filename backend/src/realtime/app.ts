@@ -75,7 +75,8 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
       await sender.close(id)
       return
     }
-    await store.setPresence(id, board, { name: msg.name, color: msg.color }, now())
+    const where = msg.page === undefined ? {} : { page: msg.page }
+    await store.setPresence(id, board, { name: msg.name, color: msg.color, ...where }, now())
     await store.touchBoard(board, now())
     const [meta, items] = await Promise.all([store.getMeta(board), store.loadItems(board)])
     const peers = present.filter((c): c is Peer => c.id !== id && !!c.name && !!c.color)
@@ -84,7 +85,7 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
     for (let i = 0; i < chunks.length; i++) {
       await send(id, { type: 'state', items: chunks[i], done: i === chunks.length - 1 })
     }
-    await broadcast(board, [{ type: 'join', peer: { id, name: msg.name, color: msg.color } }], id)
+    await broadcast(board, [{ type: 'join', peer: { id, name: msg.name, color: msg.color, ...where } }], id)
     log({ event: 'hello', board, conn: id, items: items.length, peers: peers.length })
   }
 
@@ -102,9 +103,12 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
         }
         return broadcast(board, [msg], id)
       }
-      case 'update':
-        if (await store.updateItem(board, msg.page, msg.item, now())) await broadcast(board, [msg], id)
+      case 'update': {
+        const won = await Promise.all(msg.items.map(item => store.updateItem(board, msg.page, item, now())))
+        const items = msg.items.filter((_, i) => won[i])
+        if (items.length) await broadcast(board, [{ type: 'update', page: msg.page, items }], id)
         return
+      }
       case 'del': {
         const ids = await store.deleteItems(board, msg.page, msg.ids)
         if (ids.length) await broadcast(board, [{ type: 'del', page: msg.page, ids }], id)
@@ -123,6 +127,9 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
         return broadcast(board, [msg.page === null ? { type: 'cursor', from: id, page: null } : { type: 'cursor', from: id, page: msg.page, x: msg.x, y: msg.y }], id)
       case 'live':
         return broadcast(board, [{ type: 'live', from: id, page: msg.page, ink: msg.ink }], id)
+      case 'page':
+        await store.setPage(id, board, msg.page)
+        return broadcast(board, [{ type: 'page', from: id, page: msg.page }], id)
       case 'ping':
         return
     }

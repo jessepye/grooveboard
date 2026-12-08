@@ -83,6 +83,27 @@ describe('Toolbar', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'shape', shape: 'ellipse' }))
   })
 
+  it('fills rectangles and circles when Fill is on, and says lines have none', async () => {
+    const spy = vi.fn()
+    render(<Harness spy={spy} />)
+    await userEvent.click(screen.getByRole('button', { name: /^shape/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^shape/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^filled$/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ shapeFill: true }))
+    expect(screen.getByRole('button', { name: /^filled$/i })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /^line$/i }))
+    expect(screen.getByRole('button', { name: /^filled$/i })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: /^rectangle$/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^outline$/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ shapeFill: false }))
+  })
+
+  it('tells how to snap pen strokes into shapes', async () => {
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('button', { name: /^pen/i }))
+    expect(screen.getByText(/hold the pen still/i)).toBeInTheDocument()
+  })
+
   it('chooses a stamp, its color and size', async () => {
     const spy = vi.fn()
     render(<Harness spy={spy} />)

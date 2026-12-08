@@ -49,6 +49,9 @@ export interface Shape extends ItemBase {
   y1: number
   x2: number
   y2: number
+  /** A rectangle or circle filled in with its color. Absent means just the outline;
+   * lines and arrows never have it. */
+  filled?: true
 }
 
 /** What is left of a stroke or shape after the pixel eraser rubbed part of it out: its
@@ -121,6 +124,8 @@ export interface Peer {
   id: string
   name: string
   color: string
+  /** The page they are looking at (for following them), once known. */
+  page?: number
 }
 
 /** Ink that is still being drawn (or a laser pointer trail). Sent while the pen is

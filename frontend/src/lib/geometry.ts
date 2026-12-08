@@ -63,6 +63,17 @@ function hitFill(item: Pick<Fill, 'rings'>, x: number, y: number, radius: number
   return odd
 }
 
+/** Whether (x, y) is inside a rectangle or circle (not counting its outline's width). */
+function insideShape(s: Shape, x: number, y: number): boolean {
+  const cx = (s.x1 + s.x2) / 2
+  const cy = (s.y1 + s.y2) / 2
+  const rx = Math.abs(s.x2 - s.x1) / 2
+  const ry = Math.abs(s.y2 - s.y1) / 2
+  if (s.shape === 'rect') return Math.abs(x - cx) <= rx && Math.abs(y - cy) <= ry
+  if (s.shape === 'ellipse') return rx > 0 && ry > 0 && ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 <= 1
+  return false
+}
+
 /** Whether the whole-stroke eraser (or the move tool) at (x, y) with `radius` touches
  * this item. */
 export function hitItem(item: Item, x: number, y: number, radius: number): boolean {
@@ -78,6 +89,7 @@ export function hitItem(item: Item, x: number, y: number, radius: number): boole
     return false
   }
   if (item.kind === 'shape') {
+    if (item.filled && insideShape(item, x, y)) return true
     const reach = radius + item.size / 2
     return shapeSegments(item).some(([ax, ay, bx, by]) => distToSegment(x, y, ax, ay, bx, by) <= reach)
   }

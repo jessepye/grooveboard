@@ -85,7 +85,7 @@ describe('Whiteboard', () => {
     await userEvent.keyboard('Hi!')
     act(() => (document.activeElement as HTMLElement).blur())
     expect(screen.getByDisplayValue('Hi!')).toBeInTheDocument()
-    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { kind: 'sticky', text: 'Hi!' } })))
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ items: [{ kind: 'sticky', text: 'Hi!' }] })))
   })
 
   it('places a sticky note in the color picked for sticky notes', async () => {
@@ -105,11 +105,11 @@ describe('Whiteboard', () => {
     fireEvent.pointerDown(screen.getByRole('group', { name: /sticky note: hello there/i }), { clientX: 50, clientY: 50, button: 0, pointerType: 'mouse', pointerId: 1 })
     expect(screen.getByRole('button', { name: /note color: lemon/i })).toHaveAttribute('aria-pressed', 'true')
     await userEvent.click(screen.getByRole('button', { name: /note color: mint/i }))
-    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { id: 'sticky001', color: '#5DD0A8', text: 'Hello there' } })))
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ items: [{ id: 'sticky001', color: '#5DD0A8', text: 'Hello there' }] })))
     expect(screen.getByRole('button', { name: /note color: mint/i })).toHaveAttribute('aria-pressed', 'true')
     act(() => (document.activeElement as HTMLElement | null)?.blur())
     await userEvent.keyboard('{Control>}z{/Control}')
-    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ item: { id: 'sticky001', color: '#FFE066' } })))
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ items: [{ id: 'sticky001', color: '#FFE066' }] })))
   })
 
   it('switches tools from the keyboard, but not while typing', async () => {
@@ -175,6 +175,98 @@ describe('Whiteboard', () => {
     act(() => socket.join([], [{ id: 'p2', name: 'Brave Fox', color: '#4FB3E8' }]))
     expect(screen.getByTitle('Brave Fox')).toHaveTextContent('BF')
     expect(screen.getByTitle(/happy otter \(you\)/i)).toBeInTheDocument()
+  })
+
+  it('follows someone to the page they are on, until you change page yourself', async () => {
+    render(<Harness session={session} />)
+    act(() => {
+      socket.join([], [{ id: 'p2', name: 'Brave Fox', color: '#4FB3E8', page: 1 } as { id: string; name: string; color: string }])
+      socket.receive({ type: 'meta', meta: { pages: 3 } })
+    })
+    await userEvent.click(screen.getByRole('button', { name: /2 here/i }))
+    expect(screen.getByRole('dialog', { name: /who’s here/i })).toHaveTextContent(/brave fox\s*page 2/i)
+    await userEvent.click(screen.getByRole('button', { name: /follow brave fox/i }))
+    expect(screen.getByRole('button', { name: 'Page 2' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByText(/following brave fox/i)).toBeInTheDocument()
+    expect(sentOfType('page')).toEqual([{ type: 'page', page: 1 }])
+    // They move on: so do you.
+    act(() => socket.receive({ type: 'page', from: 'p2', page: 2 }))
+    expect(screen.getByRole('button', { name: 'Page 3' })).toHaveAttribute('aria-current', 'page')
+    // Changing page yourself stops following.
+    await userEvent.click(screen.getByRole('button', { name: 'Page 1' }))
+    expect(screen.queryByText(/following brave fox/i)).not.toBeInTheDocument()
+    act(() => socket.receive({ type: 'page', from: 'p2', page: 1 }))
+    expect(screen.getByRole('button', { name: 'Page 1' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('stops following someone who leaves', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join([], [{ id: 'p2', name: 'Brave Fox', color: '#4FB3E8' }]))
+    await userEvent.click(screen.getByRole('button', { name: /2 here/i }))
+    await userEvent.click(screen.getByRole('button', { name: /follow brave fox/i }))
+    expect(screen.getByText(/following brave fox/i)).toBeInTheDocument()
+    act(() => socket.receive({ type: 'leave', id: 'p2' }))
+    expect(screen.queryByText(/following brave fox/i)).not.toBeInTheDocument()
+  })
+
+  it('selects several things with a box, moves them together, and deletes them together', async () => {
+    const line = (id: string, y: number) => ({ page: 0, item: { id, t: 1, u: 1, kind: 'stroke' as const, tool: 'pen' as const, color: '#2A2118', size: 4, pts: [100, y, 200, y] } })
+    render(<Harness session={session} />)
+    act(() => socket.join([line('line0001', 100), line('line0002', 150), line('line0003', 600)]))
+    await userEvent.keyboard('v')
+    const page = screen.getByTestId('page')
+    const mouse = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', x: number, y: number) =>
+      fireEvent[type](page, { clientX: x, clientY: y, button: 0, pointerType: 'mouse', pointerId: 1 })
+    mouse('pointerDown', 50, 50)
+    mouse('pointerMove', 300, 200)
+    mouse('pointerUp', 300, 200)
+    expect(screen.getByRole('button', { name: /delete 2 items/i })).toBeInTheDocument()
+    // Drag one of them: both move, in one message.
+    mouse('pointerDown', 150, 100)
+    mouse('pointerMove', 160, 110)
+    mouse('pointerUp', 160, 110)
+    await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ items: [{ id: 'line0001', pts: [110, 110, 210, 110] }, { id: 'line0002', pts: [110, 160, 210, 160] }] })))
+    await userEvent.keyboard('{Delete}')
+    await act(() => vi.waitFor(() => expect(sentOfType('del')).toEqual([{ type: 'del', page: 0, ids: ['line0001', 'line0002'] }])))
+    expect(screen.queryByTestId('selection')).not.toBeInTheDocument()
+  })
+
+  it('pans with Space held and a mouse drag, without drawing', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const page = screen.getByTestId('page')
+    const wrap = page.closest('.gb-canvas-wrap') as HTMLElement
+    wrap.scrollLeft = 100
+    wrap.scrollTop = 100
+    fireEvent.keyDown(window, { key: ' ' })
+    fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.pointerMove(page, { clientX: 260, clientY: 270, button: 0, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.pointerUp(page, { clientX: 260, clientY: 270, button: 0, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.keyUp(window, { key: ' ' })
+    expect(wrap.scrollLeft).toBe(140)
+    expect(wrap.scrollTop).toBe(130)
+    expect(sentOfType('add')).toHaveLength(0)
+  })
+
+  it('pans with the middle mouse button', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const page = screen.getByTestId('page')
+    const wrap = page.closest('.gb-canvas-wrap') as HTMLElement
+    fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 1, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.pointerMove(page, { clientX: 290, clientY: 300, button: 1, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.pointerUp(page, { clientX: 290, clientY: 300, button: 1, pointerType: 'mouse', pointerId: 1 })
+    expect(wrap.scrollLeft).toBe(10)
+  })
+
+  it('explains how things work in the help', async () => {
+    render(<Harness session={session} />)
+    await userEvent.click(screen.getByRole('button', { name: /help/i }))
+    expect(screen.getByRole('dialog', { name: /how to use grooveboard/i })).toHaveTextContent(/hold .*space.* and drag/i)
+    await userEvent.click(screen.getByRole('button', { name: /got it/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await userEvent.keyboard('?')
+    expect(screen.getByRole('dialog', { name: /how to use grooveboard/i })).toBeInTheDocument()
   })
 
   it('explains when the board has too many people', () => {

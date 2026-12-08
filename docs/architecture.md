@@ -32,8 +32,9 @@ elsewhere, just visible as ink).
 
 ## Sync model: one item, one write
 
-Changes are small operations on items: `add`, `update`, `del`, `clear`, `meta`. The
-service checks each one (`shared/src/protocol.ts`), stores it, and sends it to the board's
+Changes are small operations on items: `add`, `update`, `del`, `clear`, `meta`. An
+`update` carries one or more items of a page, so a group moved, resized or turned together
+with the move tool is one message, not one per item. The service checks each one (`shared/src/protocol.ts`), stores it, and sends it to the board's
 other connections. Concurrent edits settle by **last writer wins per item**, using `u`,
 which comes from a hybrid logical clock (`shared/src/clock.ts`) so it moves forward even
 when computers' clocks disagree. Every operation is safe to repeat, so a browser that lost
@@ -46,9 +47,15 @@ rarely conflict below the item level (two people dragging the same sticky is the
 and last-writer-wins is what anyone expects there), so per-item operations give the same
 result for a fraction of the cost: one small DynamoDB write per change.
 
-**Joining:** `hello` → `welcome` (who's here) → `state` in chunks (the board). Changes
+**Joining:** `hello` (with the page you're on) → `welcome` (who's here, and the page each
+is on) → `state` in chunks (the board). Changes
 that arrive meanwhile are held until the last chunk. Then the browser's unsent changes
 (the outbox, kept while offline) are applied on top and sent.
+
+**Following:** each browser says which page it is looking at (`page`, sent when it
+changes, even alone on the board, because the service keeps it on the connection for
+newcomers). Following someone just changes your page when theirs changes; nothing is sent
+for it, and changing page yourself stops it.
 
 **Undo** is per person (`frontend/src/lib/history.ts`): it undoes your own changes with
 inverse operations, never other people's work. An undone or redone item gets a fresh `u`,
@@ -61,7 +68,8 @@ runs once per incoming message. So:
 
 - cursors and ink-in-progress are sent only when someone else is on the board, and paced
   by room size (`pace` in `session.ts`): a room's total stays near 40 copies a second;
-- deletes from one erasing gesture, and drag positions, are batched;
+- deletes from one erasing gesture, and drag positions, are batched, and the updates
+  waiting to go out are sent as one `update` message per page;
 - `clear` is one message, answered with the deleted ids;
 - the browser pings every 5 minutes (API Gateway closes idle connections at 10) and
   reconnects after the 2-hour connection limit.

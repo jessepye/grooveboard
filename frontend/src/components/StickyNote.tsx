@@ -2,7 +2,7 @@
 // it is typed; finishing an edit makes one undo step. When it's selected, swatches
 // under it change its color (one undo step each).
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { LIMITS, type Item, type Sticky } from '@grooveboard/shared'
 import type { BoardSession } from '../realtime/session'
 import { Icon } from './Icon'
@@ -15,13 +15,18 @@ interface StickyNoteProps {
   session: BoardSession
   scale: number
   selected: boolean
+  /** Part of a selection of several items (the move tool's box shows around them all). */
+  grouped?: boolean
+  /** Whether the move tool's selection takes this press over (shift held, or part of
+   * a group): it is then left to reach the page. */
+  joinsSelection?(e: PointerEvent<HTMLElement>): boolean
   /** Tapping removes it (whole-stroke eraser). */
   eraseOnTap: boolean
   autoEdit: boolean
   onSelect(id: string | null): void
 }
 
-export function StickyNote({ item, page, session, scale, selected, eraseOnTap, autoEdit, onSelect }: StickyNoteProps) {
+export function StickyNote({ item, page, session, scale, selected, grouped, joinsSelection, eraseOnTap, autoEdit, onSelect }: StickyNoteProps) {
   const [editing, setEditing] = useState(autoEdit)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const before = useRef<Item | null>(null)
@@ -64,7 +69,7 @@ export function StickyNote({ item, page, session, scale, selected, eraseOnTap, a
 
   return (
     <div
-      className={`gb-sticky${dragging ? ' dragging' : ''}${selected ? ' selected' : ''}`}
+      className={`gb-sticky${dragging ? ' dragging' : ''}${selected ? ' selected' : ''}${grouped ? ' grouped' : ''}`}
       style={{ left: item.x, top: item.y, background: item.color, transform: `rotate(${item.rot}deg)` }}
       data-item={item.id}
       tabIndex={0}
@@ -77,6 +82,7 @@ export function StickyNote({ item, page, session, scale, selected, eraseOnTap, a
           session.remove(page, [item.id])
           return
         }
+        if (joinsSelection?.(e)) return
         onSelect(item.id)
         handlers.onPointerDown(e)
       }}

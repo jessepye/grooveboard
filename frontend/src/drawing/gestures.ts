@@ -11,7 +11,9 @@ import {
 } from '@grooveboard/shared'
 import { appendPoint, hitItem, roundCoord } from '../lib/geometry'
 import { cutItem, prepareRub } from './cut'
+import { recognizeShape } from './recognize'
 import { stampRings } from './stamps'
+import { groupBounds, itemsInRect, transformItem, type Rect, type Transform } from './transform'
 
 export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'sticky' | 'text' | 'shape' | 'stamp' | 'laser'
 export type ColorTool = 'pen' | 'highlighter' | 'shape' | 'text' | 'stamp'
@@ -22,6 +24,8 @@ export interface ToolSettings {
   tool: Tool
   eraserMode: EraserMode
   shape: ShapeKind
+  /** New rectangles and circles are filled in. */
+  shapeFill: boolean
   stamp: StampKind
   colors: Record<ColorTool, string>
   /** The color of new sticky notes. */
@@ -33,6 +37,7 @@ export const DEFAULT_SETTINGS: ToolSettings = {
   tool: 'pen',
   eraserMode: 'pixel',
   shape: 'rect',
+  shapeFill: false,
   stamp: 'star',
   colors: { pen: '#2A2118', highlighter: '#F8E16C', shape: '#2A2118', text: '#2A2118', stamp: '#FFB23F' },
   stickyColor: '#FFE066',
@@ -44,7 +49,7 @@ export interface GestureTarget {
   page: number
   items(): Item[]
   add(page: number, items: Item[], opts?: { group?: string }): void
-  update(page: number, item: Item, opts?: { before?: Item }): void
+  update(page: number, item: Item, opts?: { before?: Item; group?: string }): void
   remove(page: number, ids: string[], opts?: { group?: string }): void
   live(page: number, ink: LiveInk): void
   nextTime(): number
@@ -52,17 +57,38 @@ export interface GestureTarget {
 
 export type Preview =
   | { kind: 'ink'; tool: Stroke['tool'] | 'eraser'; color: string; size: number; pts: number[] }
-  | { kind: 'shape'; shape: ShapeKind; color: string; size: number; x1: number; y1: number; x2: number; y2: number }
+  | { kind: 'shape'; shape: ShapeKind; color: string; size: number; x1: number; y1: number; x2: number; y2: number; filled?: true }
+  | { kind: 'marquee'; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'laser'; pts: number[]; times: number[] }
   | { kind: 'stamp'; stamp: StampKind; color: string; size: number; x: number; y: number }
 
+/** The handles on the selection box: a corner resizes, `rotate` turns. */
+export type Handle = 'nw' | 'ne' | 'sw' | 'se' | 'rotate'
+
+/** What the move tool needs to know when a press starts. */
+export interface SelectContext {
+  /** What's selected now. */
+  selection: string[]
+  /** Shift held: add to the selection (or take out of it). */
+  shift?: boolean
+  /** The press is on one of the selection box's handles. */
+  handle?: Handle
+  /** The press is on this item (a sticky note or text box, which are not on the canvas). */
+  on?: string
+}
+
 export interface Gesture {
-  kind: 'ink' | 'erase-pixel' | 'erase-stroke' | 'shape' | 'stamp' | 'laser' | 'move'
+  kind: 'ink' | 'erase-pixel' | 'erase-stroke' | 'shape' | 'stamp' | 'laser' | 'move' | 'scale' | 'rotate' | 'marquee' | 'select'
   /** What to draw on the overlay while the gesture lasts. */
   preview: Preview | null
-  /** The item the move tool picked up. */
-  selected: string | null
+  /** What is selected: set when the gesture starts, and (for a selection box) when it ends. */
+  selection: string[]
+  /** While turning a selection: its box as it was, and how far it has turned. */
+  box?: (Rect & { angle: number }) | null
   move(x: number, y: number, now: number, shift?: boolean): void
+  /** Called now and then while the pointer is down: the pen snaps a held stroke to a
+   * shape. Returns whether the preview changed. */
+  hold?(now: number): boolean
   end(now: number): void
   cancel(): void
   /** Points drawn since the last call, to show others while drawing. */
@@ -71,59 +97,80 @@ export interface Gesture {
 
 const MIN_POINT_DISTANCE = 1.5
 const MOVE_HIT_RADIUS = 8
+/** Holding the pen this still (logical px) … */
+export const HOLD_RADIUS = 5
+/** … for this long (ms) at the end of a stroke snaps it to a shape. */
+export const HOLD_MS = 600
+/** A turned selection snaps upright within this angle (radians, about 5°). */
+const UPRIGHT_SNAP = (5 * Math.PI) / 180
+/** The smallest a resized selection gets, across (logical px). */
+const MIN_GROUP_SIZE = 10
 
-export function startGesture(target: GestureTarget, s: ToolSettings, x: number, y: number, now: number): Gesture | null {
+export function startGesture(target: GestureTarget, s: ToolSettings, x: number, y: number, now: number, ctx: SelectContext = { selection: [] }): Gesture | null {
   switch (s.tool) {
     case 'pen':
     case 'highlighter':
-      return inkGesture(target, s.tool, s.colors[s.tool], s.tool === 'highlighter' ? s.sizes.highlighter * 4 : s.sizes.pen, x, y)
+      return inkGesture(target, s.tool, s.colors[s.tool], s.tool === 'highlighter' ? s.sizes.highlighter * 4 : s.sizes.pen, x, y, now)
     case 'eraser':
       return s.eraserMode === 'pixel'
         ? pixelEraser(target, s.sizes.eraser * 3, x, y)
         : strokeEraser(target, s.sizes.eraser, x, y)
     case 'shape':
-      return shapeGesture(target, s.shape, s.colors.shape, s.sizes.shape, x, y)
+      return shapeGesture(target, s.shape, s.colors.shape, s.sizes.shape, s.shapeFill, x, y)
     case 'stamp':
       return stampGesture(target, s.stamp, s.colors.stamp, s.sizes.stamp, x, y)
     case 'laser':
       return laserGesture(x, y, now)
     case 'select':
-      return moveGesture(target, x, y)
+      return selectGesture(target, ctx, x, y)
     default:
       return null
   }
 }
 
-function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, size: number, x: number, y: number): Gesture {
+/** Pen and highlighter. Holding the pen still at the end of a stroke that is roughly a
+ * line, circle or box snaps it to that shape (recognize.ts); moving on goes back to ink. */
+function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, size: number, x: number, y: number, now: number): Gesture {
   const group = newItemId()
   let id = newItemId()
   let pts: number[] = []
   appendPoint(pts, x, y, 0)
   let liveSent = 0
-  const preview: Preview = { kind: 'ink', tool, color, size, pts }
+  let split = false
+  let still = { x, y, at: now }
+  const ink: Preview = { kind: 'ink', tool, color, size, pts }
 
   const commit = (points: number[]) => {
     const t = target.nextTime()
     target.add(target.page, [{ id, t, u: t, kind: 'stroke', tool, color, size, pts: points }], { group })
   }
 
-  return {
+  const g: Gesture = {
     kind: 'ink',
-    preview,
-    selected: null,
-    move(mx, my) {
+    preview: ink,
+    selection: [],
+    move(mx, my, t) {
+      if (Math.hypot(mx - still.x, my - still.y) > HOLD_RADIUS) {
+        still = { x: mx, y: my, at: t }
+        g.preview = ink // moved on: back to ink
+      }
       appendPoint(pts, mx, my, MIN_POINT_DISTANCE)
       if (pts.length >= LIMITS.maxStrokePoints * 2) {
         // Long scribble: save this piece and carry on from its last point.
         commit(pts)
+        split = true
         id = newItemId()
         pts = pts.slice(-2)
         liveSent = 0
-        preview.pts = pts
+        ink.pts = pts
       }
     },
     end() {
-      commit(pts)
+      const p = g.preview
+      if (p?.kind === 'shape') {
+        const t = target.nextTime()
+        target.add(target.page, [{ id, t, u: t, kind: 'shape', shape: p.shape, color, size, x1: p.x1, y1: p.y1, x2: p.x2, y2: p.y2 }], { group })
+      } else commit(pts)
     },
     cancel() {},
     takeLive() {
@@ -134,6 +181,16 @@ function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, 
       return { id, tool, color, size, pts: chunk }
     },
   }
+  if (tool === 'pen') {
+    g.hold = t => {
+      if (g.preview !== ink || split || t - still.at < HOLD_MS) return false
+      const shape = recognizeShape(pts)
+      if (!shape) return false
+      g.preview = { kind: 'shape', color, size, ...shape }
+      return true
+    }
+  }
+  return g
 }
 
 /** Rubs out what it passes over. While rubbing, `preview` is drawn over the page to cut
@@ -146,7 +203,7 @@ function pixelEraser(target: GestureTarget, size: number, x: number, y: number):
   return {
     kind: 'erase-pixel',
     preview: { kind: 'ink', tool: 'eraser', color: '#000000', size, pts },
-    selected: null,
+    selection: [],
     move(mx, my) {
       appendPoint(pts, mx, my, MIN_POINT_DISTANCE)
     },
@@ -184,7 +241,7 @@ function strokeEraser(target: GestureTarget, radius: number, x: number, y: numbe
   return {
     kind: 'erase-stroke',
     preview: null,
-    selected: null,
+    selection: [],
     move(mx, my) {
       // Check along the way too, so a quick swipe doesn't skip over lines.
       const steps = Math.max(1, Math.ceil(Math.hypot(mx - lastX, my - lastY) / (radius / 2)))
@@ -198,12 +255,13 @@ function strokeEraser(target: GestureTarget, radius: number, x: number, y: numbe
   }
 }
 
-function shapeGesture(target: GestureTarget, shape: ShapeKind, color: string, size: number, x: number, y: number): Gesture {
-  const preview = { kind: 'shape' as const, shape, color, size, x1: roundCoord(x), y1: roundCoord(y), x2: roundCoord(x), y2: roundCoord(y) }
+function shapeGesture(target: GestureTarget, shape: ShapeKind, color: string, size: number, fill: boolean, x: number, y: number): Gesture {
+  const filled = fill && (shape === 'rect' || shape === 'ellipse') ? { filled: true as const } : {}
+  const preview = { kind: 'shape' as const, shape, color, size, x1: roundCoord(x), y1: roundCoord(y), x2: roundCoord(x), y2: roundCoord(y), ...filled }
   return {
     kind: 'shape',
     preview,
-    selected: null,
+    selection: [],
     move(mx, my, _now, shift) {
       let dx = mx - preview.x1
       let dy = my - preview.y1
@@ -227,7 +285,7 @@ function shapeGesture(target: GestureTarget, shape: ShapeKind, color: string, si
       const { x1, y1, x2, y2 } = preview
       if (Math.hypot(x2 - x1, y2 - y1) < 4) return
       const t = target.nextTime()
-      target.add(target.page, [{ id: newItemId(), t, u: t, kind: 'shape', shape, color, size, x1, y1, x2, y2 }])
+      target.add(target.page, [{ id: newItemId(), t, u: t, kind: 'shape', shape, color, size, x1, y1, x2, y2, ...filled }])
     },
     cancel() {},
     takeLive: () => null,
@@ -240,7 +298,7 @@ function stampGesture(target: GestureTarget, stamp: StampKind, color: string, si
   return {
     kind: 'stamp',
     preview,
-    selected: null,
+    selection: [],
     move() {},
     end() {
       const t = target.nextTime()
@@ -261,7 +319,7 @@ function laserGesture(x: number, y: number, now: number): Gesture {
   return {
     kind: 'laser',
     preview: { kind: 'laser', pts, times },
-    selected: null,
+    selection: [],
     move(mx, my, t) {
       if (appendPoint(pts, mx, my, MIN_POINT_DISTANCE)) times.push(t)
     },
@@ -276,33 +334,147 @@ function laserGesture(x: number, y: number, now: number): Gesture {
   }
 }
 
-function moveGesture(target: GestureTarget, x: number, y: number): Gesture | null {
-  const original = [...target.items()].reverse().find(i => hitItem(i, x, y, MOVE_HIT_RADIUS))
-  if (!original) return null
-  const b = itemBounds(original)
-  let current: Item = original
-  let moved = false
-  return {
-    kind: 'move',
-    preview: null,
-    selected: original.id,
+// ─── the move tool ──────────────────────────────────────────────────────────
+
+/** What a press with the move tool does:
+ *   on a handle of the selection box     resize (corners) or turn (`rotate`) the selection
+ *   on an item                           select it (shift: add or take it out) and drag
+ *                                        the selection
+ *   inside the selection's box           drag the selection
+ *   on empty paper                       drag out a box to select what it touches */
+function selectGesture(target: GestureTarget, ctx: SelectContext, x: number, y: number): Gesture {
+  const items = target.items()
+  const selected = items.filter(i => ctx.selection.includes(i.id))
+  if (ctx.handle && selected.length) return transformGesture(target, selected, ctx.handle, x, y)
+
+  const hit = ctx.on ? items.find(i => i.id === ctx.on) : [...items].reverse().find(i => hitItem(i, x, y, MOVE_HIT_RADIUS))
+  if (hit) {
+    const already = ctx.selection.includes(hit.id)
+    if (ctx.shift) {
+      if (already) return pickGesture(ctx.selection.filter(id => id !== hit.id))
+      return transformGesture(target, [...selected, hit], 'move', x, y)
+    }
+    return transformGesture(target, already ? selected : [hit], 'move', x, y)
+  }
+  const box = groupBounds(selected)
+  if (box && !ctx.shift && x >= box.x && x <= box.x + box.w && y >= box.y && y <= box.y + box.h) {
+    return transformGesture(target, selected, 'move', x, y)
+  }
+  return marqueeGesture(target, ctx, x, y)
+}
+
+/** Changes the selection and nothing else. */
+function pickGesture(selection: string[]): Gesture {
+  return { kind: 'select', preview: null, selection, move() {}, end() {}, cancel() {}, takeLive: () => null }
+}
+
+function marqueeGesture(target: GestureTarget, ctx: SelectContext, x: number, y: number): Gesture {
+  const preview = { kind: 'marquee' as const, x1: roundCoord(x), y1: roundCoord(y), x2: roundCoord(x), y2: roundCoord(y) }
+  const kept = ctx.shift ? ctx.selection : []
+  const g: Gesture = {
+    kind: 'marquee',
+    preview,
+    selection: kept,
     move(mx, my) {
-      // Keep the item on the page (if it fits).
-      const dx = clamp(mx - x, -b.x, PAGE_WIDTH - b.x - b.w)
-      const dy = clamp(my - y, -b.y, PAGE_HEIGHT - b.y - b.h)
-      if (!dx && !dy && !moved) return
-      moved = true
-      current = { ...translateItem(original, dx, dy), u: target.nextTime() }
-      target.update(target.page, current)
+      preview.x2 = roundCoord(mx)
+      preview.y2 = roundCoord(my)
     },
     end() {
-      if (moved) target.update(target.page, { ...current, u: target.nextTime() }, { before: original })
+      const r = { x: Math.min(preview.x1, preview.x2), y: Math.min(preview.y1, preview.y2), w: Math.abs(preview.x2 - preview.x1), h: Math.abs(preview.y2 - preview.y1) }
+      // A tap on empty paper selects nothing.
+      const found = Math.max(r.w, r.h) < 3 ? [] : itemsInRect(target.items(), r)
+      g.selection = [...new Set([...kept, ...found])]
+    },
+    cancel() {},
+    takeLive: () => null,
+  }
+  return g
+}
+
+/** Moves, resizes or turns `originals` together. Every step shows for everyone as it
+ * happens; letting go makes one undo step of the whole change. */
+function transformGesture(target: GestureTarget, originals: Item[], mode: 'move' | Handle, x: number, y: number): Gesture {
+  const b = groupBounds(originals)!
+  const mid = { x: b.x + b.w / 2, y: b.y + b.h / 2 }
+  // Resizing keeps the opposite corner still.
+  const anchor = {
+    x: mode === 'nw' || mode === 'sw' ? b.x + b.w : b.x,
+    y: mode === 'nw' || mode === 'ne' ? b.y + b.h : b.y,
+  }
+  const startAngle = Math.atan2(y - mid.y, x - mid.x)
+  let current: Transform = { cx: mid.x, cy: mid.y, scale: 1, angle: 0, dx: 0, dy: 0 }
+  let moved = false
+  const identity = (t: Transform) => t.scale === 1 && t.angle === 0 && t.dx === 0 && t.dy === 0
+
+  const apply = (t: Transform, opts?: (orig: Item) => { before: Item; group: string }) => {
+    let next = identity(t) ? originals : originals.map(o => transformItem(o, t))
+    if (t.angle) {
+      // Turning can swing part of the selection off the page: slide it back on, if it fits.
+      const nb = groupBounds(next)!
+      const dx = clamp(0, -nb.x, PAGE_WIDTH - nb.x - nb.w)
+      const dy = clamp(0, -nb.y, PAGE_HEIGHT - nb.y - nb.h)
+      if (dx || dy) next = next.map(i => translateItem(i, dx, dy))
+      if (g.box) g.box = { ...b, x: b.x + dx, y: b.y + dy, angle: t.angle }
+    }
+    next.forEach((item, i) => target.update(target.page, { ...item, u: target.nextTime() }, opts?.(originals[i])))
+  }
+
+  const kind = mode === 'move' ? 'move' : mode === 'rotate' ? 'rotate' : 'scale'
+  const g: Gesture = {
+    kind,
+    preview: null,
+    selection: originals.map(i => i.id),
+    box: null,
+    move(mx, my, _now, shift) {
+      let t: Transform
+      if (mode === 'move') {
+        // Keep the selection on the page (if it fits).
+        t = { ...current, dx: clamp(mx - x, -b.x, PAGE_WIDTH - b.x - b.w), dy: clamp(my - y, -b.y, PAGE_HEIGHT - b.y - b.h) }
+      } else if (mode === 'rotate') {
+        let angle = Math.atan2(my - mid.y, mx - mid.x) - startAngle
+        const step = shift ? Math.PI / 12 : Math.PI / 2 // shift: steps of 15°
+        const snapped = Math.round(angle / step) * step
+        if (shift || Math.abs(angle - snapped) < UPRIGHT_SNAP) angle = snapped
+        angle = Math.atan2(Math.sin(angle), Math.cos(angle)) // −π…π
+        if (Math.abs(angle) < 1e-9) angle = 0
+        t = { ...current, angle }
+        g.box = { ...b, angle } // apply() slides it with the selection
+      } else {
+        // Along the diagonal from the still corner, never flipping over, never off the page.
+        const hx = x - anchor.x
+        const hy = y - anchor.y
+        let scale = ((mx - anchor.x) * hx + (my - anchor.y) * hy) / (hx * hx + hy * hy || 1)
+        const right = anchor.x === b.x
+        const down = anchor.y === b.y
+        const room = Math.min(
+          (right ? PAGE_WIDTH - b.x : b.x + b.w) / (b.w || 1),
+          (down ? PAGE_HEIGHT - b.y : b.y + b.h) / (b.h || 1),
+        )
+        scale = clamp(scale, Math.min(1, MIN_GROUP_SIZE / Math.max(b.w, b.h, 1)), Math.max(1, room))
+        t = { cx: anchor.x, cy: anchor.y, scale, angle: 0, dx: 0, dy: 0 }
+      }
+      if (!moved && identity(t)) return
+      moved = true
+      current = t
+      apply(t)
+    },
+    end() {
+      g.box = null
+      if (!moved) return
+      if (identity(current)) {
+        apply(current)
+        return
+      }
+      const group = newItemId()
+      apply(current, orig => ({ before: orig, group }))
     },
     cancel() {
-      if (moved) target.update(target.page, { ...original, u: target.nextTime() })
+      g.box = null
+      if (moved) apply({ ...current, scale: 1, angle: 0, dx: 0, dy: 0 })
     },
     takeLive: () => null,
   }
+  return g
 }
 
 const clamp = (v: number, lo: number, hi: number) => (lo > hi ? 0 : Math.min(hi, Math.max(lo, v)))

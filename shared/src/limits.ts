@@ -18,7 +18,7 @@ export const LIMITS = {
   maxTextLength: 1000,
   /** Characters in a board title. */
   maxTitleLength: 80,
-  /** Items in one `add` message; ids in one `del`. */
+  /** Items in one `add` or `update` message; ids in one `del`. */
   maxItemsPerMessage: 200,
   maxIdsPerMessage: 500,
   /** Coordinates in one live-ink message. */

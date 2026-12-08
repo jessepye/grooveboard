@@ -29,13 +29,21 @@ describe('board reducer', () => {
 
   it('applies an update only to an item that exists, and only if it is newer', () => {
     let b = applyOp(emptyBoard(), { type: 'add', page: 0, items: [sticky('s', 1, { u: 5, text: 'five' })] })
-    const older = applyOp(b, { type: 'update', page: 0, item: sticky('s', 1, { u: 4, text: 'four' }) })
+    const older = applyOp(b, { type: 'update', page: 0, items: [sticky('s', 1, { u: 4, text: 'four' })] })
     expect(older).toBe(b)
-    b = applyOp(b, { type: 'update', page: 0, item: sticky('s', 1, { u: 6, text: 'six' }) })
+    b = applyOp(b, { type: 'update', page: 0, items: [sticky('s', 1, { u: 6, text: 'six' })] })
     expect((findItem(b, 's')?.item as Sticky).text).toBe('six')
     // An update for something already deleted must not bring it back.
-    const ghost = applyOp(b, { type: 'update', page: 0, item: sticky('gone', 1, { u: 9 }) })
+    const ghost = applyOp(b, { type: 'update', page: 0, items: [sticky('gone', 1, { u: 9 })] })
     expect(ghost).toBe(b)
+  })
+
+  it('applies an update of several items at once (a group moved together)', () => {
+    let b = applyOp(emptyBoard(), { type: 'add', page: 0, items: [sticky('a', 1, { u: 5 }), sticky('b', 2, { u: 5 })] })
+    b = applyOp(b, { type: 'update', page: 0, items: [sticky('a', 1, { u: 6, x: 50 }), sticky('b', 2, { u: 4, x: 50 }), sticky('gone', 3, { u: 9 })] })
+    expect((findItem(b, 'a')?.item as Sticky).x).toBe(50)
+    expect((findItem(b, 'b')?.item as Sticky).x).not.toBe(50)
+    expect(findItem(b, 'gone')).toBeUndefined()
   })
 
   it('deletes by id, ignoring ids it does not have', () => {

@@ -154,6 +154,24 @@ function ColorPopover({ tool, settings, onChange, onDone }: PopoverProps & { too
           ))}
         </div>
       )}
+      {tool === 'shape' && (
+        <div className="gb-segmented" role="group" aria-label="Fill">
+          {[{ fill: false, label: 'Outline' }, { fill: true, label: 'Filled' }].map(o => (
+            <button
+              key={o.label}
+              aria-pressed={settings.shapeFill === o.fill}
+              disabled={o.fill && (settings.shape === 'line' || settings.shape === 'arrow')}
+              title={o.fill && (settings.shape === 'line' || settings.shape === 'arrow') ? 'Lines and arrows have no inside to fill' : o.label}
+              onClick={() => onChange({ ...settings, shapeFill: o.fill })}
+            >
+              <svg width={16} height={16} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+                <rect x="2" y="3" width="12" height="10" rx="1.5" fill={o.fill ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" />
+              </svg>
+              {o.label}
+            </button>
+          ))}
+        </div>
+      )}
       {tool === 'stamp' && (
         <div className="gb-shapes">
           {STAMPS.map(s => (
@@ -190,6 +208,7 @@ function ColorPopover({ tool, settings, onChange, onDone }: PopoverProps & { too
         />
         <output>{size}</output>
       </label>
+      {tool === 'pen' && <p className="gb-popover-tip">Tip: draw a rough line, circle or box, then hold the pen still for a moment to make it neat.</p>}
     </div>
   )
 }

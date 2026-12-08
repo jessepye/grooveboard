@@ -10,6 +10,7 @@ interface Conn extends ConnectionRecord {
   count: number
   name?: string
   color?: string
+  page?: number
 }
 
 interface Board {
@@ -58,15 +59,20 @@ export class MemoryStore implements Store {
     return { conn: record(c), allowed: true }
   }
 
-  async setPresence(id: string, _board: string, who: { name: string; color: string }) {
+  async setPresence(id: string, _board: string, who: { name: string; color: string; page?: number }) {
     const c = this.conns.get(id)
     if (c) Object.assign(c, who)
+  }
+
+  async setPage(id: string, _board: string, page: number) {
+    const c = this.conns.get(id)
+    if (c) c.page = page
   }
 
   async listConnections(board: string, now: number): Promise<BoardConnection[]> {
     return [...this.conns.values()]
       .filter(c => c.board === board && c.expiresAt > now)
-      .map(c => (c.name ? { id: c.id, name: c.name, color: c.color } : { id: c.id }))
+      .map(c => (c.name ? { id: c.id, name: c.name, color: c.color, ...(c.page === undefined ? {} : { page: c.page }) } : { id: c.id }))
   }
 
   async countConnectionsFromIp(ipHash: string, now: number) {

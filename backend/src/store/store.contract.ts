@@ -47,6 +47,19 @@ export function storeContract(name: string, makeStore: () => Promise<Store> | St
         expect(await store.listConnections(board, NOW)).toEqual([{ id, name: 'Happy Panda', color: '#F25B3A' }])
       })
 
+      it('keeps the page someone is looking at, from hello and when it changes', async () => {
+        const id = `c-${crypto.randomUUID()}`
+        await store.addConnection({ id, board, ipHash: 'ip', now: NOW })
+        await store.setPresence(id, board, { name: 'Happy Panda', color: '#F25B3A', page: 2 }, NOW)
+        expect(await store.listConnections(board, NOW)).toEqual([{ id, name: 'Happy Panda', color: '#F25B3A', page: 2 }])
+        await store.setPage(id, board, 0)
+        expect(await store.listConnections(board, NOW)).toEqual([{ id, name: 'Happy Panda', color: '#F25B3A', page: 0 }])
+        // A connection that is gone stays gone.
+        await store.removeConnection(id)
+        await store.setPage(id, board, 1)
+        expect(await store.listConnections(board, NOW)).toEqual([])
+      })
+
       it('ignores connections past their expiry (a missed disconnect)', async () => {
         const id = `c-${crypto.randomUUID()}`
         await store.addConnection({ id, board, ipHash: 'ip', now: NOW })

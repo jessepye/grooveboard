@@ -16,7 +16,7 @@ export interface BoardState {
 
 export type BoardOp =
   | { type: 'add'; page: number; items: Item[] }
-  | { type: 'update'; page: number; item: Item }
+  | { type: 'update'; page: number; items: Item[] }
   | { type: 'del'; page: number; ids: string[] }
   | { type: 'clear'; page: number }
   | { type: 'meta'; meta: Partial<BoardMeta> }
@@ -32,7 +32,7 @@ export function applyOp(state: BoardState, op: BoardOp): BoardState {
     case 'load':
       return upsert(state, op.items, false)
     case 'update':
-      return upsert(state, [{ page: op.page, item: op.item }], true)
+      return upsert(state, op.items.map(item => ({ page: op.page, item })), true)
     case 'del': {
       const current = state.pages[op.page]
       if (!current || !op.ids.some(id => id in current)) return state

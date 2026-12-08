@@ -1,6 +1,7 @@
 // The board's zoom: fits the page in the space the floating toolbar and bars leave
 // free, zooms from there up to 200% with the slider, a pinch, or Ctrl+wheel (a
-// trackpad pinch), and pans with two fingers, or one finger off the page.
+// trackpad pinch), and pans with two fingers, or one finger off the page. With a mouse
+// or pen it pans by dragging with Space held, with the middle button, or off the page.
 //
 // The same spot on the page stays under the fingers (or the pointer) while zooming.
 
@@ -182,17 +183,79 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
       viewTo(view.current.scale * Math.exp(-e.deltaY * 0.01), pageAt(client), client)
     }
 
+    // Mouse and pen: drag with Space held or the middle button anywhere, or with the
+    // main button off the page, to pan. Listened for while capturing, so a pan never
+    // also draws or drags what's under the pointer.
+    let space = false
+    let drag: { id: number; x: number; y: number } | null = null
+    const typing = (el: EventTarget | null) =>
+      el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== ' ' || typing(e.target) || e.ctrlKey || e.metaKey || e.altKey) return
+      e.preventDefault() // no page scroll, no pressing the focused button
+      space = true
+      wrap.classList.add('gb-pan-ready')
+    }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key !== ' ') return
+      if (!typing(e.target)) e.preventDefault()
+      space = false
+      wrap.classList.remove('gb-pan-ready')
+    }
+    const onBlur = () => {
+      space = false
+      wrap.classList.remove('gb-pan-ready')
+    }
+    const onPanDown = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || drag) return
+      const offPage = e.button === 0 && e.target instanceof Element && (e.target === wrap || e.target.classList.contains('gb-canvas-mat'))
+      if (!(e.button === 1 || (e.button === 0 && space) || offPage)) return
+      e.preventDefault() // no middle-click autoscroll
+      if (!offPage) e.stopPropagation()
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY }
+      wrap.setPointerCapture?.(e.pointerId)
+      wrap.classList.add('gb-panning')
+    }
+    const onPanMove = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return
+      e.stopPropagation()
+      wrap.scrollLeft -= e.clientX - drag.x
+      wrap.scrollTop -= e.clientY - drag.y
+      drag.x = e.clientX
+      drag.y = e.clientY
+    }
+    const onPanUp = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return
+      e.stopPropagation()
+      drag = null
+      wrap.classList.remove('gb-panning')
+    }
+
     wrap.addEventListener('pointerdown', onDown)
     wrap.addEventListener('pointermove', onMove)
     wrap.addEventListener('pointerup', onUp)
     wrap.addEventListener('pointercancel', onUp)
     wrap.addEventListener('wheel', onWheel, { passive: false })
+    wrap.addEventListener('pointerdown', onPanDown, true)
+    wrap.addEventListener('pointermove', onPanMove, true)
+    wrap.addEventListener('pointerup', onPanUp, true)
+    wrap.addEventListener('pointercancel', onPanUp, true)
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
     return () => {
       wrap.removeEventListener('pointerdown', onDown)
       wrap.removeEventListener('pointermove', onMove)
       wrap.removeEventListener('pointerup', onUp)
       wrap.removeEventListener('pointercancel', onUp)
       wrap.removeEventListener('wheel', onWheel)
+      wrap.removeEventListener('pointerdown', onPanDown, true)
+      wrap.removeEventListener('pointermove', onPanMove, true)
+      wrap.removeEventListener('pointerup', onPanUp, true)
+      wrap.removeEventListener('pointercancel', onPanUp, true)
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
     }
   }, [wrapRef, pageAt, viewTo])
 

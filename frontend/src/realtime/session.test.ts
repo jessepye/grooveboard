@@ -77,7 +77,7 @@ describe('BoardSession', () => {
     expect(sock().url).toBe(`ws://test/?board=${BOARD}`)
     expect(session.getSnapshot().status).toBe('connecting')
     sock().open()
-    expect(sock().sent).toEqual([{ type: 'hello', ...ME }])
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0 }])
   })
 
   it('loads the board from chunked state, holding changes that arrive meanwhile', () => {
@@ -152,7 +152,59 @@ describe('BoardSession', () => {
     vi.advanceTimersByTime(150)
     const updates = sock().sent.filter(m => m.type === 'update')
     expect(updates).toHaveLength(1)
-    expect((updates[0] as { item: Sticky }).item.x).toBe(40)
+    expect((updates[0] as { items: Sticky[] }).items.map(i => i.x)).toEqual([40])
+  })
+
+  it('sends the updates of a group moved together as one message per page', () => {
+    join()
+    session.add(0, [sticky('note01'), sticky('note02')])
+    session.add(1, [sticky('note03')])
+    session.update(0, sticky('note01', { x: 50, u: session.clock.next() }))
+    session.update(0, sticky('note02', { x: 60, u: session.clock.next() }))
+    session.update(1, sticky('note03', { x: 70, u: session.clock.next() }))
+    vi.advanceTimersByTime(150)
+    const updates = sock().sent.filter(m => m.type === 'update') as { page: number; items: Sticky[] }[]
+    expect(updates.map(u => [u.page, u.items.map(i => i.x)])).toEqual([[0, [50, 60]], [1, [70]]])
+  })
+
+  it('undoes a group change in one step, sent as one message', () => {
+    join()
+    session.add(0, [sticky('note01'), sticky('note02')])
+    session.update(0, sticky('note01', { x: 50, u: session.clock.next() }), { before: sticky('note01'), group: 'g1' })
+    session.update(0, sticky('note02', { x: 60, u: session.clock.next() }), { before: sticky('note02'), group: 'g1' })
+    vi.advanceTimersByTime(150)
+    sock().sent = []
+    session.undo()
+    expect(pageItems(session.getSnapshot().board, 0).map(i => (i as Sticky).x)).toEqual([10, 10])
+    expect(sock().sent).toEqual([{ type: 'update', page: 0, items: [expect.objectContaining({ id: 'note02' }), expect.objectContaining({ id: 'note01' })] }])
+  })
+
+  it('applies an update of several items from someone else', () => {
+    join()
+    session.add(0, [sticky('note01'), sticky('note02')])
+    sock().receive({ type: 'update', page: 0, items: [sticky('note01', { x: 80, u: 9e12 }), sticky('note02', { x: 90, u: 9e12 })] })
+    expect(pageItems(session.getSnapshot().board, 0).map(i => (i as Sticky).x)).toEqual([80, 90])
+  })
+
+  it('says which page you are on: in hello, and whenever it changes', () => {
+    session.setPage(2)
+    sock().open()
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 2 }])
+    sock().receive(welcome())
+    sock().receive({ type: 'state', items: [], done: true })
+    session.setPage(2)
+    session.setPage(3)
+    expect(sock().sent.filter(m => m.type === 'page')).toEqual([{ type: 'page', page: 3 }])
+  })
+
+  it('tracks which page everyone else is on', () => {
+    join([{ id: 'p1', name: 'Brave Otter', color: '#4FB3E8' }])
+    sock().receive({ type: 'join', peer: { id: 'p2', name: 'Calm Owl', color: '#5DD0A8', page: 1 } })
+    sock().receive({ type: 'page', from: 'p1', page: 4 })
+    expect(session.getSnapshot().peers).toEqual([
+      { id: 'p1', name: 'Brave Otter', color: '#4FB3E8', page: 4 },
+      { id: 'p2', name: 'Calm Owl', color: '#5DD0A8', page: 1 },
+    ])
   })
 
   it('keeps the order of changes: a waiting delete goes before a later add', () => {

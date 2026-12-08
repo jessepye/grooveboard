@@ -50,6 +50,32 @@ describe('parseClientMessage', () => {
     expect(r).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A' } })
   })
 
+  it('accepts the page someone is looking at in hello, and a page message when it changes', () => {
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: 3 })).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: 3 } })
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: LIMITS.maxPages }).ok).toBe(false)
+    expect(parse({ type: 'page', page: 2 })).toEqual({ ok: true, msg: { type: 'page', page: 2 } })
+    expect(parse({ type: 'page', page: -1 }).ok).toBe(false)
+    expect(parse({ type: 'page', page: 1.5 }).ok).toBe(false)
+  })
+
+  it('accepts an update of several items, up to the per-message limit', () => {
+    const a = sticky()
+    const b = sticky({ id: 'sticky000002', x: 300 })
+    expect(parse({ type: 'update', page: 1, items: [a, b] })).toEqual({ ok: true, msg: { type: 'update', page: 1, items: [a, b] } })
+    expect(parse({ type: 'update', page: 1, items: [] }).ok).toBe(false)
+    expect(parse({ type: 'update', page: 1, items: Array(LIMITS.maxItemsPerMessage + 1).fill(a) }).ok).toBe(false)
+  })
+
+  it('keeps `filled` on rectangles and circles, and only there', () => {
+    const shape = { kind: 'shape', id: 'shape0000001', t: NOW, u: NOW, shape: 'rect', color: '#4FB3E8', size: 4, x1: 1, y1: 2, x2: 300, y2: 400 }
+    expect(parse({ type: 'add', page: 0, items: [{ ...shape, filled: true }] })).toEqual({ ok: true, msg: { type: 'add', page: 0, items: [{ ...shape, filled: true }] } })
+    expect(parse({ type: 'add', page: 0, items: [{ ...shape, shape: 'ellipse', filled: true }] })).toMatchObject({ ok: true, msg: { items: [{ filled: true }] } })
+    // A line has no inside: the flag is dropped.
+    expect(parse({ type: 'add', page: 0, items: [{ ...shape, shape: 'line', filled: true }] })).toEqual({ ok: true, msg: { type: 'add', page: 0, items: [{ ...shape, shape: 'line' }] } })
+    expect(parse({ type: 'add', page: 0, items: [{ ...shape, filled: false }] })).toEqual({ ok: true, msg: { type: 'add', page: 0, items: [shape] } })
+    expect(parse({ type: 'add', page: 0, items: [{ ...shape, filled: 'yes' }] }).ok).toBe(false)
+  })
+
   it('refuses free-text names: names come from the shared word lists only', () => {
     expect(parse({ type: 'hello', name: 'anything I like', color: '#F25B3A' }).ok).toBe(false)
   })
@@ -106,7 +132,7 @@ describe('parseClientMessage', () => {
 
   it('accepts a fill (what is left of rubbed-out ink)', () => {
     expect(parse({ type: 'add', page: 0, items: [{ ...fill(), extra: 1 }] })).toEqual({ ok: true, msg: { type: 'add', page: 0, items: [fill()] } })
-    expect(parse({ type: 'update', page: 0, item: fill({ tool: 'pen' }) }).ok).toBe(true)
+    expect(parse({ type: 'update', page: 0, items: [fill({ tool: 'pen' })] }).ok).toBe(true)
   })
 
   it.each([
@@ -141,7 +167,7 @@ describe('parseClientMessage', () => {
   })
 
   it('accepts update, del, clear, meta, cursor, live and ping', () => {
-    expect(parse({ type: 'update', page: 0, item: sticky() }).ok).toBe(true)
+    expect(parse({ type: 'update', page: 0, items: [sticky()] }).ok).toBe(true)
     expect(parse({ type: 'del', page: 0, ids: ['abcdef123456'] }).ok).toBe(true)
     expect(parse({ type: 'clear', page: 3 }).ok).toBe(true)
     expect(parse({ type: 'meta', meta: { title: "Mrs. Park's Math Class" } }).ok).toBe(true)

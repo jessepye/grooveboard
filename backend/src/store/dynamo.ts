@@ -4,7 +4,7 @@
 //   B#<board>        M                  settings (title, pages, background), item and byte
 //                                       counts, expiresAt (30 days after last open or change)
 //   B#<board>        I#<page>#<item>    one item: its JSON in `j`, its update time in `u`
-//   B#<board>        C#<connection>     someone on the board: name, color, expiresAt
+//   B#<board>        C#<connection>     someone on the board: name, color, page, expiresAt
 //   C#<connection>   C                  a connection: its board, IP hash, rate-limit window
 //   IP#<hash>        C#<connection>     counts connections per IP address
 //
@@ -113,13 +113,26 @@ export class DynamoStore implements Store {
     }
   }
 
-  async setPresence(id: string, board: string, who: { name: string; color: string }) {
+  async setPresence(id: string, board: string, who: { name: string; color: string; page?: number }) {
+    const page = who.page === undefined ? {} : { ':p': who.page }
     await this.db.send(new UpdateCommand({
       TableName: this.table, Key: { pk: B(board), sk: C(id) },
-      UpdateExpression: 'SET #n = :n, color = :c',
+      UpdateExpression: who.page === undefined ? 'SET #n = :n, color = :c' : 'SET #n = :n, color = :c, #p = :p',
       ConditionExpression: 'attribute_exists(pk)',
-      ExpressionAttributeNames: { '#n': 'name' },
-      ExpressionAttributeValues: { ':n': who.name, ':c': who.color },
+      ExpressionAttributeNames: { '#n': 'name', ...(who.page === undefined ? {} : { '#p': 'page' }) },
+      ExpressionAttributeValues: { ':n': who.name, ':c': who.color, ...page },
+    })).catch(err => {
+      if (!isConditionFailure(err)) throw err
+    })
+  }
+
+  async setPage(id: string, board: string, page: number) {
+    await this.db.send(new UpdateCommand({
+      TableName: this.table, Key: { pk: B(board), sk: C(id) },
+      UpdateExpression: 'SET #p = :p',
+      ConditionExpression: 'attribute_exists(pk)',
+      ExpressionAttributeNames: { '#p': 'page' },
+      ExpressionAttributeValues: { ':p': page },
     })).catch(err => {
       if (!isConditionFailure(err)) throw err
     })
@@ -131,7 +144,8 @@ export class DynamoStore implements Store {
       .filter(r => r.expiresAt > seconds(now))
       .map(r => {
         const id = String(r.sk).slice(2)
-        return r.name ? { id, name: r.name, color: r.color } : { id }
+        if (!r.name) return { id }
+        return typeof r.page === 'number' ? { id, name: r.name, color: r.color, page: r.page } : { id, name: r.name, color: r.color }
       })
   }
 
