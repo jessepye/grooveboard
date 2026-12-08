@@ -26,7 +26,6 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 - [ ] Read-only share links
 - [ ] Export a page as PNG
 - [ ] QR code in the share dialog
-- [ ] Pinch to zoom on tablets (two fingers scroll today)
 
 ---
 
@@ -76,6 +75,8 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 
 - Initial design prototype committed (`grooveboard-claude-design/`, May 2026)
 - Roadmap drafted; reorganized to plan one milestone in detail (Oct 2026)
+- Zoom: Fit keeps the page clear of the toolbar and bars; a slider and pinch zoom from fit to 200%, never further out than fit (Dec 2026)
 - First version: React frontend with the drawing surface and toolbar, and a Socket.IO relay meant for one EC2 instance (Jun–Oct 2026)
 - Rewrite for serverless AWS (Dec 2026): npm workspaces (`shared`, `backend`, `frontend`); per-item sync protocol with validation; realtime service on API Gateway + Lambda + DynamoDB with a local dev server; every prototype feature in the app; cost breaker; retention; SAM template, deploy script, CI and deploy workflows. Checked with two browsers on the local stack (in memory and on DynamoDB Local), on a simulated tablet, and through a service restart with offline changes.
 - Pixel eraser cuts ink into pieces instead of drawing over it (Dec 2026): a rubbed gap moves with the ink, pieces move on their own, and rubbing can bite into the edge of a thick stroke
+- Stamps tool (Dec 2026): tap to put down a check, cross, star, heart, dot or arrow in any color and size. Stamps are a new item kind (`stamp`), drawn as filled outlines, so they move, erase and cut like ink

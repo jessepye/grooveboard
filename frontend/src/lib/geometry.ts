@@ -1,6 +1,7 @@
 // Geometry for drawing and erasing, kept free of React and canvas so it is testable.
 
 import type { Fill, Item, Shape } from '@grooveboard/shared'
+import { stampRings } from '../drawing/stamps'
 
 /** Shortest distance from (px, py) to the segment (ax, ay)–(bx, by). */
 export function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -51,7 +52,7 @@ export function shapeSegments(s: Shape): number[][] {
 }
 
 /** Whether (x, y) is inside a fill's ink, or within `radius` of its edge. */
-function hitFill(item: Fill, x: number, y: number, radius: number): boolean {
+function hitFill(item: Pick<Fill, 'rings'>, x: number, y: number, radius: number): boolean {
   let odd = false
   for (const r of item.rings) {
     for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
@@ -66,6 +67,7 @@ function hitFill(item: Fill, x: number, y: number, radius: number): boolean {
  * this item. */
 export function hitItem(item: Item, x: number, y: number, radius: number): boolean {
   if (item.kind === 'fill') return hitFill(item, x, y, radius)
+  if (item.kind === 'stamp') return hitFill({ rings: stampRings(item) }, x, y, radius)
   if (item.kind === 'stroke') {
     const reach = radius + item.size / 2
     const p = item.pts

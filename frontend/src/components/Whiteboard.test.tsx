@@ -122,6 +122,40 @@ describe('Whiteboard', () => {
     expect(screen.getByRole('button', { name: /highlighter/i })).toHaveAttribute('aria-pressed', 'true')
   })
 
+  it('zooms with the slider, no further out than fit, and back to fit', () => {
+    render(<Harness session={session} />)
+    const slider = screen.getByRole('slider', { name: /zoom/i })
+    const fit = screen.getByRole('button', { name: /fit/i })
+    const min = Number(slider.getAttribute('min'))
+    expect(fit).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.change(slider, { target: { value: String(min + 0.5) } })
+    expect(fit).toHaveAttribute('aria-pressed', 'false')
+    expect(Number((slider as HTMLInputElement).value)).toBeCloseTo(min + 0.5)
+    fireEvent.click(fit)
+    expect(fit).toHaveAttribute('aria-pressed', 'true')
+    expect(Number((slider as HTMLInputElement).value)).toBeCloseTo(min)
+  })
+
+  it('pinches to zoom in, and drops the stroke the first finger started', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const page = screen.getByTestId('page')
+    const slider = screen.getByRole('slider', { name: /zoom/i }) as HTMLInputElement
+    const before = Number(slider.value)
+    const touch = (type: 'pointerDown' | 'pointerMove' | 'pointerUp', id: number, x: number, y: number) =>
+      fireEvent[type](page, { clientX: x, clientY: y, pointerType: 'touch', pointerId: id, isPrimary: id === 1 })
+    touch('pointerDown', 1, 300, 300)
+    touch('pointerMove', 1, 305, 300)
+    touch('pointerDown', 2, 400, 300)
+    touch('pointerMove', 2, 450, 300)
+    touch('pointerMove', 1, 250, 300)
+    touch('pointerUp', 1, 250, 300)
+    touch('pointerUp', 2, 450, 300)
+    expect(Number(slider.value)).toBeGreaterThan(before)
+    expect(screen.getByRole('button', { name: /fit/i })).toHaveAttribute('aria-pressed', 'false')
+    expect(sentOfType('add')).toHaveLength(0)
+  })
+
   it('adds a page and moves to it', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())

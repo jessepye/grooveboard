@@ -21,15 +21,8 @@ export const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'sticky', label: 'Sticky note', key: 'S' },
   { id: 'text', label: 'Text', key: 'T' },
   { id: 'shape', label: 'Shape', key: 'R' },
+  { id: 'stamp', label: 'Stamp', key: 'M' },
   { id: 'laser', label: 'Laser pointer', key: 'L' },
-]
-
-
-export type Zoom = 'fit' | '100' | '150'
-export const ZOOMS: { id: Zoom; label: string; scale?: number }[] = [
-  { id: 'fit', label: 'Fit' },
-  { id: '100', label: '100%', scale: 1 },
-  { id: '150', label: '150%', scale: 1.5 },
 ]
 
 

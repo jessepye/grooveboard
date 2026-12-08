@@ -3,10 +3,10 @@
 import type { ReactNode } from 'react'
 
 export type IconName =
-  | 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'sticky' | 'shape' | 'laser'
+  | 'select' | 'pen' | 'highlighter' | 'eraser' | 'text' | 'sticky' | 'shape' | 'stamp' | 'laser'
   | 'undo' | 'redo' | 'share' | 'trash' | 'plus' | 'chevL' | 'chevR' | 'x' | 'copy'
   | 'people' | 'globe' | 'search' | 'menu' | 'settings' | 'shuffle' | 'rect' | 'ellipse'
-  | 'line' | 'arrow' | 'cloudOff' | 'check'
+  | 'line' | 'arrow' | 'cloudOff' | 'check' | 'zoomIn' | 'zoomOut'
 
 const PATHS: Record<IconName, ReactNode> = {
   select: <path d="M5 3l4 16 3-7 7-3z" />,
@@ -16,6 +16,7 @@ const PATHS: Record<IconName, ReactNode> = {
   text: <path d="M5 5h14M12 5v14M9 19h6" />,
   sticky: <><path d="M4 4h12l4 4v12H4z" /><path d="M16 4v4h4" /></>,
   shape: <><rect x="3" y="3" width="11" height="11" rx="1.5" /><circle cx="16" cy="16" r="5" /></>,
+  stamp: <><path d="M9 3h6v4l-1.5 4h-3L9 7z" /><path d="M4 14h16v4H4z" /><path d="M6 21h12" /></>,
   laser: <><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" /><path d="M12 4v3M12 17v3M4 12h3M17 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2" /></>,
   undo: <><path d="M9 14L4 9l5-5" /><path d="M4 9h10a6 6 0 0 1 0 12h-3" /></>,
   redo: <><path d="M15 14l5-5-5-5" /><path d="M20 9H10a6 6 0 0 0 0 12h3" /></>,
@@ -38,6 +39,8 @@ const PATHS: Record<IconName, ReactNode> = {
   arrow: <><path d="M5 19L19 5" /><path d="M10 5h9v9" /></>,
   cloudOff: <><path d="M7 18h10a4 4 0 0 0 .7-7.9A6 6 0 0 0 6.3 9.1 4.5 4.5 0 0 0 7 18z" /><path d="M4 4l16 16" /></>,
   check: <path d="M5 12l5 5 9-10" />,
+  zoomIn: <><circle cx="11" cy="11" r="6" /><path d="M16 16l5 5M8.5 11h5M11 8.5v5" /></>,
+  zoomOut: <><circle cx="11" cy="11" r="6" /><path d="M16 16l5 5M8.5 11h5" /></>,
 }
 
 interface IconProps {

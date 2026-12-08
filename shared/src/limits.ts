@@ -10,7 +10,7 @@ export const LIMITS = {
   /** Rings (an outline and its holes), and points in all of them, in one fill. */
   maxFillRings: 100,
   maxFillPoints: 5000,
-  /** Items (strokes, shapes, stickies, text) on one board. */
+  /** Items (strokes, shapes, stamps, stickies, text) on one board. */
   maxBoardItems: 10_000,
   /** Stored size of one board, in bytes of JSON. Everyone who opens the board downloads it. */
   maxBoardBytes: 5_000_000,
@@ -28,6 +28,9 @@ export const LIMITS = {
   /** Font size of a text box, in logical px. */
   minFontSize: 10,
   maxFontSize: 96,
+  /** Size of a stamp, in logical px. */
+  minStampSize: 8,
+  maxStampSize: 200,
   /** How far off the page a coordinate may be (strokes may run off the edge). */
   coordinateMargin: 1000,
   /** How far ahead of the server's clock an item's time may be. */

@@ -111,9 +111,9 @@ export function TopBar(props: TopBarProps) {
           {more > 0 && <span className="gb-avatar gb-avatar-more" title={`${more} more`}>+{more}</span>}
         </div>
 
-        <button className="gb-btn" onClick={onShare}>
+        <button className="gb-btn" onClick={onShare} aria-label="Share" title="Share">
           <Icon name="share" size={14} />
-          Share
+          <span className="gb-hide-small">Share</span>
         </button>
         <button className="gb-btn gb-btn-icon" onClick={onSettings} aria-label="Settings" title="Settings">
           <Icon name="settings" size={16} />

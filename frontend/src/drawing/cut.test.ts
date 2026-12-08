@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LIMITS, type Fill, type Item, type Shape, type Stroke } from '@grooveboard/shared'
+import { LIMITS, type Fill, type Item, type Shape, type Stamp, type Stroke } from '@grooveboard/shared'
 import { cutItem, prepareRub } from './cut'
 import { itemBounds } from './gestures'
 import { hitItem } from '../lib/geometry'
@@ -92,6 +92,17 @@ describe('cutItem', () => {
     expect(inked(pieces, x, y)).toBe(false)
   })
 
+  it('cuts stamps, solid like a pen', () => {
+    const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, x: 200, y: 200 }
+    // A rub straight down the middle splits the dot in two.
+    const pieces = cut(stamp, [200, 150, 200, 250], 10)!
+    expect(pieces).toHaveLength(2)
+    expect(pieces.every(p => p.tool === 'pen' && p.color === '#F25B3A' && p.t === 8)).toBe(true)
+    expect(inked(pieces, 180, 200)).toBe(true)
+    expect(inked(pieces, 200, 200)).toBe(false)
+    expect(cut(stamp, [400, 400, 410, 400], 10)).toBeNull()
+  })
+
   it('cuts a fill again', () => {
     const [left, right] = cut(stroke([0, 100, 200, 100], { size: 20 }), [100, 0, 100, 200], 20)!
     const piece = inside(left, 50, 100) ? left : right
@@ -141,5 +152,23 @@ describe('fills elsewhere', () => {
     const b = itemBounds(piece)
     expect(b.x).toBeCloseTo(70, 0)
     expect(b.w).toBeCloseTo(60, 0)
+  })
+})
+
+describe('stamps elsewhere', () => {
+  const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, x: 200, y: 200 }
+
+  it('are hit anywhere on their ink', () => {
+    expect(hitItem(stamp, 200, 200, 2)).toBe(true)
+    expect(hitItem(stamp, 225, 200, 2)).toBe(true)
+    expect(hitItem(stamp, 260, 200, 2)).toBe(false)
+  })
+
+  it('know their bounds', () => {
+    const b = itemBounds(stamp)
+    expect(b.x).toBeCloseTo(170, 0)
+    expect(b.y).toBeCloseTo(170, 0)
+    expect(b.w).toBeCloseTo(60, 0)
+    expect(b.h).toBeCloseTo(60, 0)
   })
 })

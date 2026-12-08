@@ -1,0 +1,200 @@
+// The board's zoom: fits the page in the space the floating toolbar and bars leave
+// free, zooms from there up to 200% with the slider, a pinch, or Ctrl+wheel (a
+// trackpad pinch), and pans with two fingers, or one finger off the page.
+//
+// The same spot on the page stays under the fingers (or the pointer) while zooming.
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import type { ToolbarPosition } from '../lib/prefs'
+import { anchorScroll, clampZoom, fitScale, floatingInsets, pinchZoom, type Insets } from '../lib/zoom'
+
+const GAP = 12
+const SNAP = 0.005
+
+interface Point { x: number; y: number }
+
+export interface ZoomState {
+  scale: number
+  fit: number
+  /** Whether the page is at fit (and stays fitted as the window changes). */
+  fitted: boolean
+  /** Room for the floating controls around the page, as padding. */
+  insets: Insets
+  /** Zooms to `scale`, keeping the middle of the board (or `at`, on screen) in place. */
+  zoomTo(scale: number, at?: Point): void
+  toFit(): void
+}
+
+const sameInsets = (a: Insets, b: Insets) => a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom
+
+export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: ToolbarPosition): ZoomState {
+  const [zoom, setZoom] = useState<number | null>(null)
+  const [fit, setFit] = useState(1)
+  const [insets, setInsets] = useState<Insets>({ left: GAP, top: GAP, right: GAP, bottom: GAP })
+  const scale = zoom === null ? fit : clampZoom(zoom, fit)
+
+  // What's on screen, for the event handlers (kept current before the effects below).
+  const view = useRef({ scale, fit })
+  useLayoutEffect(() => {
+    view.current = { scale, fit }
+  }, [scale, fit])
+  const pending = useRef<{ pagePt: Point; client: Point } | null>(null)
+
+  // Measure what floats over the board, and fit the page in the rest, before paint.
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current
+    const board = wrap?.parentElement
+    if (!wrap || !board) return
+    const box = (sel: string) => board.querySelector(sel)?.getBoundingClientRect() ?? null
+    const compute = () => {
+      const r = wrap.getBoundingClientRect()
+      if (!r.width || !r.height) return
+      const next = floatingInsets(r, {
+        toolbar: box('.gb-toolbar'),
+        position,
+        topbar: box('.gb-topbar'),
+        bottom: ['.gb-pagenav', '.gb-zoom'].map(box).filter(b => b !== null),
+        gap: GAP,
+      })
+      setInsets(prev => (sameInsets(prev, next) ? prev : next))
+      setFit(fitScale(r.width, r.height, next))
+    }
+    compute()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(compute) : null
+    if (ro) {
+      ro.observe(wrap)
+      for (const sel of ['.gb-toolbar', '.gb-topbar', '.gb-pagenav', '.gb-zoom']) {
+        const el = board.querySelector(sel)
+        if (el) ro.observe(el)
+      }
+    }
+    window.addEventListener('resize', compute)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', compute)
+    }
+  }, [wrapRef, position])
+
+  const pageRect = useCallback(() => wrapRef.current?.querySelector('.gb-page')?.getBoundingClientRect() ?? null, [wrapRef])
+
+  /** The page coordinates under a point on screen. */
+  const pageAt = useCallback((client: Point): Point => {
+    const r = pageRect()
+    const s = view.current.scale
+    return r ? { x: (client.x - r.left) / s, y: (client.y - r.top) / s } : { x: 0, y: 0 }
+  }, [pageRect])
+
+  const scrollTo = useCallback((pagePt: Point, client: Point) => {
+    const wrap = wrapRef.current
+    const r = pageRect()
+    if (!wrap || !r) return
+    const s = view.current.scale
+    wrap.scrollLeft = anchorScroll(wrap.scrollLeft, r.left, pagePt.x, s, client.x)
+    wrap.scrollTop = anchorScroll(wrap.scrollTop, r.top, pagePt.y, s, client.y)
+  }, [wrapRef, pageRect])
+
+  /** Zooms to `next`, with page point `pagePt` ending up at `client` on screen. */
+  const viewTo = useCallback((next: number, pagePt: Point, client: Point) => {
+    const { scale: now, fit: f } = view.current
+    const clamped = clampZoom(next, f)
+    const target = clamped - f < SNAP ? null : clamped
+    if (Math.abs((target ?? f) - now) < 1e-4) {
+      scrollTo(pagePt, client)
+      return
+    }
+    pending.current = { pagePt, client }
+    setZoom(target)
+  }, [scrollTo])
+
+  // After the page is drawn at a new size, scroll to keep the anchor in place.
+  useLayoutEffect(() => {
+    const p = pending.current
+    pending.current = null
+    if (p) scrollTo(p.pagePt, p.client)
+  }, [scale, scrollTo])
+
+  const middle = useCallback((): Point => {
+    const r = wrapRef.current?.getBoundingClientRect()
+    if (!r) return { x: 0, y: 0 }
+    return { x: (r.left + insets.left + r.right - insets.right) / 2, y: (r.top + insets.top + r.bottom - insets.bottom) / 2 }
+  }, [wrapRef, insets])
+
+  const zoomTo = useCallback((next: number, at?: Point) => {
+    const client = at ?? middle()
+    viewTo(next, pageAt(client), client)
+  }, [middle, pageAt, viewTo])
+
+  const toFit = useCallback(() => {
+    pending.current = null
+    setZoom(null)
+  }, [])
+
+  // Touch: two fingers pinch and pan anywhere on the board; one finger pans when it
+  // starts off the page (on the page it draws; PageSurface handles that).
+  useEffect(() => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    const touches = new Map<number, Point & { onPage: boolean }>()
+    let pinch: { startDist: number; startScale: number; pagePt: Point } | null = null
+
+    const two = () => {
+      const [a, b] = [...touches.values()]
+      return { mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, dist: Math.hypot(a.x - b.x, a.y - b.y) }
+    }
+    const startPinch = () => {
+      if (touches.size !== 2) {
+        pinch = null
+        return
+      }
+      const { mid, dist } = two()
+      pinch = { startDist: dist, startScale: view.current.scale, pagePt: pageAt(mid) }
+    }
+
+    const onDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      const onPage = e.target instanceof Element && !!e.target.closest('.gb-page')
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY, onPage })
+      startPinch()
+    }
+    const onMove = (e: PointerEvent) => {
+      const t = touches.get(e.pointerId)
+      if (!t) return
+      const prev = { x: t.x, y: t.y }
+      t.x = e.clientX
+      t.y = e.clientY
+      if (pinch && touches.size === 2) {
+        const { mid, dist } = two()
+        viewTo(pinchZoom(pinch.startScale, pinch.startDist, dist, view.current.fit), pinch.pagePt, mid)
+      } else if (touches.size === 1 && !t.onPage) {
+        wrap.scrollLeft -= e.clientX - prev.x
+        wrap.scrollTop -= e.clientY - prev.y
+      }
+    }
+    const onUp = (e: PointerEvent) => {
+      if (!touches.delete(e.pointerId)) return
+      startPinch()
+    }
+    // A trackpad pinch arrives as a wheel with Ctrl held.
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      const client = { x: e.clientX, y: e.clientY }
+      viewTo(view.current.scale * Math.exp(-e.deltaY * 0.01), pageAt(client), client)
+    }
+
+    wrap.addEventListener('pointerdown', onDown)
+    wrap.addEventListener('pointermove', onMove)
+    wrap.addEventListener('pointerup', onUp)
+    wrap.addEventListener('pointercancel', onUp)
+    wrap.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      wrap.removeEventListener('pointerdown', onDown)
+      wrap.removeEventListener('pointermove', onMove)
+      wrap.removeEventListener('pointerup', onUp)
+      wrap.removeEventListener('pointercancel', onUp)
+      wrap.removeEventListener('wheel', onWheel)
+    }
+  }, [wrapRef, pageAt, viewTo])
+
+  return { scale, fit, fitted: zoom === null || scale - fit < SNAP, insets, zoomTo, toFit }
+}

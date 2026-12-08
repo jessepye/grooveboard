@@ -7,20 +7,22 @@
 
 import {
   LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STICKY_SIZE, newItemId,
-  type Item, type LiveInk, type ShapeKind, type Sticky, type Stroke, type TextBox,
+  type Item, type LiveInk, type ShapeKind, type StampKind, type Sticky, type Stroke, type TextBox,
 } from '@grooveboard/shared'
 import { appendPoint, hitItem, roundCoord } from '../lib/geometry'
 import { cutItem, prepareRub } from './cut'
+import { stampRings } from './stamps'
 
-export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'sticky' | 'text' | 'shape' | 'laser'
-export type ColorTool = 'pen' | 'highlighter' | 'shape' | 'text'
-export type SizeTool = 'pen' | 'highlighter' | 'eraser' | 'shape' | 'text'
+export type Tool = 'select' | 'pen' | 'highlighter' | 'eraser' | 'sticky' | 'text' | 'shape' | 'stamp' | 'laser'
+export type ColorTool = 'pen' | 'highlighter' | 'shape' | 'text' | 'stamp'
+export type SizeTool = 'pen' | 'highlighter' | 'eraser' | 'shape' | 'text' | 'stamp'
 export type EraserMode = 'pixel' | 'stroke'
 
 export interface ToolSettings {
   tool: Tool
   eraserMode: EraserMode
   shape: ShapeKind
+  stamp: StampKind
   colors: Record<ColorTool, string>
   /** The color of new sticky notes. */
   stickyColor: string
@@ -31,9 +33,10 @@ export const DEFAULT_SETTINGS: ToolSettings = {
   tool: 'pen',
   eraserMode: 'pixel',
   shape: 'rect',
-  colors: { pen: '#2A2118', highlighter: '#F8E16C', shape: '#2A2118', text: '#2A2118' },
+  stamp: 'star',
+  colors: { pen: '#2A2118', highlighter: '#F8E16C', shape: '#2A2118', text: '#2A2118', stamp: '#FFB23F' },
   stickyColor: '#FFE066',
-  sizes: { pen: 4, highlighter: 5, eraser: 8, shape: 4, text: 28 },
+  sizes: { pen: 4, highlighter: 5, eraser: 8, shape: 4, text: 28, stamp: 48 },
 }
 
 /** What a gesture needs from the board: BoardSession plus the current page. */
@@ -51,9 +54,10 @@ export type Preview =
   | { kind: 'ink'; tool: Stroke['tool'] | 'eraser'; color: string; size: number; pts: number[] }
   | { kind: 'shape'; shape: ShapeKind; color: string; size: number; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'laser'; pts: number[]; times: number[] }
+  | { kind: 'stamp'; stamp: StampKind; color: string; size: number; x: number; y: number }
 
 export interface Gesture {
-  kind: 'ink' | 'erase-pixel' | 'erase-stroke' | 'shape' | 'laser' | 'move'
+  kind: 'ink' | 'erase-pixel' | 'erase-stroke' | 'shape' | 'stamp' | 'laser' | 'move'
   /** What to draw on the overlay while the gesture lasts. */
   preview: Preview | null
   /** The item the move tool picked up. */
@@ -79,6 +83,8 @@ export function startGesture(target: GestureTarget, s: ToolSettings, x: number, 
         : strokeEraser(target, s.sizes.eraser, x, y)
     case 'shape':
       return shapeGesture(target, s.shape, s.colors.shape, s.sizes.shape, x, y)
+    case 'stamp':
+      return stampGesture(target, s.stamp, s.colors.stamp, s.sizes.stamp, x, y)
     case 'laser':
       return laserGesture(x, y, now)
     case 'select':
@@ -228,6 +234,23 @@ function shapeGesture(target: GestureTarget, shape: ShapeKind, color: string, si
   }
 }
 
+/** Puts the stamp down where the pointer was pressed. */
+function stampGesture(target: GestureTarget, stamp: StampKind, color: string, size: number, x: number, y: number): Gesture {
+  const preview = { kind: 'stamp' as const, stamp, color, size, x: roundCoord(x), y: roundCoord(y) }
+  return {
+    kind: 'stamp',
+    preview,
+    selected: null,
+    move() {},
+    end() {
+      const t = target.nextTime()
+      target.add(target.page, [{ id: newItemId(), t, u: t, kind: 'stamp', stamp, color, size, x: preview.x, y: preview.y }])
+    },
+    cancel() {},
+    takeLive: () => null,
+  }
+}
+
 function laserGesture(x: number, y: number, now: number): Gesture {
   const id = newItemId()
   const pts: number[] = []
@@ -294,6 +317,7 @@ export function translateItem(item: Item, dx: number, dy: number): Item {
       return { ...item, x1: roundCoord(item.x1 + dx), y1: roundCoord(item.y1 + dy), x2: roundCoord(item.x2 + dx), y2: roundCoord(item.y2 + dy) }
     case 'sticky':
     case 'text':
+    case 'stamp':
       return { ...item, x: roundCoord(item.x + dx), y: roundCoord(item.y + dy) }
   }
 }
@@ -303,9 +327,10 @@ export function itemBounds(item: Item): { x: number; y: number; w: number; h: nu
   const box = (x1: number, y1: number, x2: number, y2: number, pad: number) => ({ x: x1 - pad, y: y1 - pad, w: x2 - x1 + 2 * pad, h: y2 - y1 + 2 * pad })
   switch (item.kind) {
     case 'stroke':
-    case 'fill': {
+    case 'fill':
+    case 'stamp': {
       let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
-      for (const p of item.kind === 'stroke' ? [item.pts] : item.rings) {
+      for (const p of item.kind === 'stroke' ? [item.pts] : item.kind === 'stamp' ? stampRings(item) : item.rings) {
         for (let i = 0; i + 1 < p.length; i += 2) {
           x1 = Math.min(x1, p[i]); x2 = Math.max(x2, p[i])
           y1 = Math.min(y1, p[i + 1]); y2 = Math.max(y2, p[i + 1])
