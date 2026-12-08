@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { createClock } from './clock'
 import { isBoardId, isItemId, newItemId } from './ids'
-import { ANIMALS, ADJECTIVES, PEER_COLORS, isFriendlyName, isPeerColor, randomIdentity } from './names'
+import { ANIMALS, ADJECTIVES, BOARD_PLACES, PEER_COLORS, boardTitle, defaultBoardTitle, isFriendlyName, isPeerColor, randomIdentity } from './names'
 
 describe('clock (a hybrid logical clock)', () => {
   it('follows the wall clock when it moves forward', () => {
@@ -58,5 +58,26 @@ describe('names', () => {
     expect(isFriendlyName(`${ADJECTIVES[0]}  ${ANIMALS[0]}`)).toBe(false)
     expect(isPeerColor(PEER_COLORS[0])).toBe(true)
     expect(isPeerColor('#123456')).toBe(false)
+  })
+})
+
+describe('default board titles', () => {
+  it('names an untitled board from its id, the same way every time', () => {
+    const id = crypto.randomUUID()
+    expect(defaultBoardTitle(id)).toBe(defaultBoardTitle(id))
+    const [adj, place] = defaultBoardTitle(id).split(' ')
+    expect(ADJECTIVES).toContain(adj)
+    expect(BOARD_PLACES).toContain(place)
+  })
+
+  it('gives different boards different names (mostly)', () => {
+    const names = new Set(Array.from({ length: 50 }, () => defaultBoardTitle(crypto.randomUUID())))
+    expect(names.size).toBeGreaterThan(30)
+  })
+
+  it('shows the title when there is one, and the default name otherwise', () => {
+    const id = crypto.randomUUID()
+    expect(boardTitle('Volcano project', id)).toBe('Volcano project')
+    expect(boardTitle('', id)).toBe(defaultBoardTitle(id))
   })
 })

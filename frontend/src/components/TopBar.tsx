@@ -8,6 +8,8 @@ import { Icon } from './Icon'
 
 interface TopBarProps {
   title: string
+  /** Shown when the board has no title: its made-up name. */
+  defaultTitle: string
   onTitle(title: string): void
   status: Status
   pending: number
@@ -25,7 +27,7 @@ interface TopBarProps {
 const MAX_AVATARS = 5
 
 export function TopBar(props: TopBarProps) {
-  const { title, onTitle, status, pending, canUndo, canRedo, onUndo, onRedo, me, peers, onBoards, onShare, onSettings } = props
+  const { title, defaultTitle, onTitle, status, pending, canUndo, canRedo, onUndo, onRedo, me, peers, onBoards, onShare, onSettings } = props
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
 
@@ -61,7 +63,7 @@ export function TopBar(props: TopBarProps) {
               value={draft}
               maxLength={LIMITS.maxTitleLength}
               aria-label="Board title"
-              placeholder="Untitled board"
+              placeholder={defaultTitle}
               onChange={e => setDraft(e.target.value)}
               onBlur={commit}
               onKeyDown={e => {
@@ -81,7 +83,7 @@ export function TopBar(props: TopBarProps) {
                 setEditing(true)
               }}
             >
-              {title || 'Untitled board'}
+              {title || defaultTitle}
             </button>
           )}
           <span className="gb-chip" title={statusHint} role="status">

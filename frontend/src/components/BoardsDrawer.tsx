@@ -1,6 +1,7 @@
 // The boards you opened on this device (there are no accounts), and a new-board button.
 
 import { useEffect, useState } from 'react'
+import { boardTitle } from '@grooveboard/shared'
 import { boardPath } from '../lib/route'
 import { forgetBoard, recentBoards, type RecentBoard } from '../lib/prefs'
 import { Icon } from './Icon'
@@ -16,7 +17,7 @@ interface BoardsDrawerProps {
 export function BoardsDrawer({ currentId, onOpen, onNew, onClose }: BoardsDrawerProps) {
   const [boards, setBoards] = useState<RecentBoard[]>(recentBoards)
   const [search, setSearch] = useState('')
-  const shown = boards.filter(b => (b.title || 'Untitled board').toLowerCase().includes(search.trim().toLowerCase()))
+  const shown = boards.filter(b => boardTitle(b.title, b.id).toLowerCase().includes(search.trim().toLowerCase()))
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
@@ -68,14 +69,14 @@ export function BoardsDrawer({ currentId, onOpen, onNew, onClose }: BoardsDrawer
               >
                 <span className="gb-dot" style={{ width: 10, height: 10, background: 'var(--gb-accent)' }} />
                 <span style={{ minWidth: 0 }}>
-                  <div className="gb-board-title">{b.title || 'Untitled board'}</div>
+                  <div className="gb-board-title">{boardTitle(b.title, b.id)}</div>
                   <div className="gb-board-when">{b.id === currentId ? 'Open now' : `Opened ${timeAgo(b.openedAt)}`}</div>
                 </span>
               </a>
               {b.id !== currentId && (
                 <button
                   className="gb-icon-btn"
-                  aria-label={`Remove ${b.title || 'Untitled board'} from this list`}
+                  aria-label={`Remove ${boardTitle(b.title, b.id)} from this list`}
                   title="Remove from this list (the board itself stays)"
                   onClick={() => {
                     forgetBoard(b.id)

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
+import { defaultBoardTitle } from '@grooveboard/shared'
 import { Whiteboard } from './Whiteboard'
 import { BoardSession } from '../realtime/session'
 import { FakeSocket } from '../test/fakeSocket'
@@ -44,10 +45,17 @@ describe('Whiteboard', () => {
     expect(screen.getByDisplayValue('Hello there')).toBeInTheDocument()
   })
 
+  it('gives an untitled board a friendly name from its id', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    expect(screen.getByRole('button', { name: defaultBoardTitle(BOARD) })).toBeInTheDocument()
+    expect(document.title).toBe(`${defaultBoardTitle(BOARD)} · GrooveBoard`)
+  })
+
   it('renames the board for everyone', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())
-    await userEvent.click(screen.getByRole('button', { name: /untitled board/i }))
+    await userEvent.click(screen.getByRole('button', { name: defaultBoardTitle(BOARD) }))
     await userEvent.type(screen.getByRole('textbox', { name: /board title/i }), 'Volcano project{Enter}')
     expect(sentOfType('meta')).toEqual([{ type: 'meta', meta: { title: 'Volcano project' } }])
     expect(screen.getByRole('button', { name: /volcano project/i })).toBeInTheDocument()
@@ -109,7 +117,7 @@ describe('Whiteboard', () => {
     act(() => socket.join())
     await userEvent.keyboard('h')
     expect(screen.getByRole('button', { name: /highlighter/i })).toHaveAttribute('aria-pressed', 'true')
-    await userEvent.click(screen.getByRole('button', { name: /untitled board/i }))
+    await userEvent.click(screen.getByRole('button', { name: defaultBoardTitle(BOARD) }))
     await userEvent.keyboard('p')
     expect(screen.getByRole('button', { name: /highlighter/i })).toHaveAttribute('aria-pressed', 'true')
   })
