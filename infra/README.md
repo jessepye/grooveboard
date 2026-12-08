@@ -17,8 +17,17 @@ Nothing runs while nobody uses it: the bill follows use (see "What it costs").
 ## Deploy from GitHub (one-time setup)
 
 1. **Make the deploy role.** Signed in to AWS as an admin, either from `infra/` in a clone
-   of this repository (with the AWS CLI), or in AWS CloudShell after fetching the file:
-   `curl -fsSO https://raw.githubusercontent.com/jessepye/grooveboard/main/infra/github-deploy-role.yaml`.
+   of this repository (with the AWS CLI), or in AWS CloudShell after fetching the file into
+   a folder of its own (CloudShell keeps your home folder, and other projects' files may
+   have the same name):
+
+   ```sh
+   mkdir -p ~/grooveboard && cd ~/grooveboard
+   curl -fsSO https://raw.githubusercontent.com/jessepye/grooveboard/main/infra/github-deploy-role.yaml
+   grep RoleName github-deploy-role.yaml   # should say grooveboard-github-deploy
+   ```
+
+   Then:
 
    ```sh
    # An account has only one GitHub sign-in provider; another project (wnit) may have made it.
