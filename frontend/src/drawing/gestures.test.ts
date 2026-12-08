@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STICKY_SIZE, type Item, type LiveInk, type Shape, type Stroke } from '@grooveboard/shared'
+import { LIMITS, PAGE_HEIGHT, PAGE_WIDTH, STICKY_SIZE, type Item, type LiveInk, type Shape, type Stamp, type Stroke } from '@grooveboard/shared'
 import {
   DEFAULT_SETTINGS, STICKY_COLORS, itemBounds, newSticky, newText, startGesture, translateItem,
   type GestureTarget, type ToolSettings,
@@ -207,6 +207,35 @@ describe('shapes', () => {
   })
 })
 
+describe('stamps', () => {
+  it('stamps the chosen stamp where you tap, in its color and size', () => {
+    const g = startGesture(target, settings({ tool: 'stamp', stamp: 'heart' }), 120, 80, 0)!
+    expect(g.preview).toMatchObject({ kind: 'stamp', stamp: 'heart', x: 120, y: 80 })
+    expect(target.adds).toEqual([])
+    g.end(1)
+    expect(target.adds[0].items[0]).toMatchObject({
+      kind: 'stamp', stamp: 'heart', x: 120, y: 80, color: DEFAULT_SETTINGS.colors.stamp, size: DEFAULT_SETTINGS.sizes.stamp,
+    })
+  })
+
+  it('stays where it was pressed, upright, however the pointer moves before it lifts', () => {
+    const g = startGesture(target, settings({ tool: 'stamp', stamp: 'arrow' }), 100, 100, 0)!
+    g.move(100, 160, 1)
+    g.move(40, 100, 2, true)
+    g.end(3)
+    expect(target.adds[0].items[0]).toEqual({
+      id: expect.any(String), t: expect.any(Number), u: expect.any(Number),
+      kind: 'stamp', stamp: 'arrow', x: 100, y: 100, color: DEFAULT_SETTINGS.colors.stamp, size: DEFAULT_SETTINGS.sizes.stamp,
+    })
+  })
+
+  it('cancel stamps nothing', () => {
+    const g = startGesture(target, settings({ tool: 'stamp' }), 0, 0, 0)!
+    g.cancel()
+    expect(target.adds).toEqual([])
+  })
+})
+
 describe('laser', () => {
   it('shares its trail but never saves it', () => {
     const g = startGesture(target, settings({ tool: 'laser' }), 0, 0, 0)!
@@ -268,6 +297,8 @@ describe('helpers', () => {
     const shape: Shape = { id: 'shape01', t: 1, u: 1, kind: 'shape', shape: 'rect', color: '#000000', size: 2, x1: 0, y1: 0, x2: 10, y2: 10 }
     expect(translateItem(shape, 1, 2)).toMatchObject({ x1: 1, y1: 2, x2: 11, y2: 12 })
     expect(translateItem(newSticky(100, 100, '#FFE066', 1), 10, 0)).toMatchObject({ x: 100 - STICKY_SIZE / 2 + 10 })
+    const stamp: Stamp = { id: 'stamp01', t: 1, u: 1, kind: 'stamp', stamp: 'x', color: '#000000', size: 40, x: 50, y: 50 }
+    expect(translateItem(stamp, 5, -5)).toMatchObject({ x: 55, y: 45 })
   })
 
   it('itemBounds includes the line width', () => {

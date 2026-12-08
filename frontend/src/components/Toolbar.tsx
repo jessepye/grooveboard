@@ -1,9 +1,10 @@
 // The floating tool dock (from the prototype's Toolbar): tools, a color/size picker
-// for the drawing tools, eraser modes, shapes, and a two-tap "clear page".
+// for the drawing tools, eraser modes, shapes, stamps, and a two-tap "clear page".
 
 import { useEffect, useRef, useState } from 'react'
-import type { ShapeKind } from '@grooveboard/shared'
+import type { ShapeKind, StampKind } from '@grooveboard/shared'
 import { STICKY_COLORS, type ColorTool, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
+import { stampSvgPath } from '../drawing/stamps'
 import type { ToolbarPosition } from '../lib/prefs'
 import { Icon, type IconName } from './Icon'
 import { COLORS, TOOLS } from './constants'
@@ -15,11 +16,20 @@ const SHAPES: { id: ShapeKind; label: string; icon: IconName }[] = [
   { id: 'arrow', label: 'Arrow', icon: 'arrow' },
 ]
 
+const STAMPS: { id: StampKind; label: string }[] = [
+  { id: 'check', label: 'Check' },
+  { id: 'x', label: 'Cross' },
+  { id: 'star', label: 'Star' },
+  { id: 'heart', label: 'Heart' },
+  { id: 'dot', label: 'Dot' },
+  { id: 'arrow', label: 'Arrow' },
+]
+
 const SIZE_RANGE: Record<SizeTool, [number, number]> = {
-  pen: [1, 20], highlighter: [2, 20], eraser: [2, 30], shape: [1, 20], text: [12, 72],
+  pen: [1, 20], highlighter: [2, 20], eraser: [2, 30], shape: [1, 20], text: [12, 72], stamp: [16, 160],
 }
 
-const isColorTool = (t: Tool): t is ColorTool => t === 'pen' || t === 'highlighter' || t === 'shape' || t === 'text'
+const isColorTool = (t: Tool): t is ColorTool => t === 'pen' || t === 'highlighter' || t === 'shape' || t === 'text' || t === 'stamp'
 const hasPopover = (t: Tool) => isColorTool(t) || t === 'eraser' || t === 'sticky'
 
 interface ToolbarProps {
@@ -140,6 +150,18 @@ function ColorPopover({ tool, settings, onChange, onDone }: PopoverProps & { too
             <button key={s.id} aria-label={s.label} title={s.label} aria-pressed={settings.shape === s.id}
               onClick={() => onChange({ ...settings, shape: s.id })}>
               <Icon name={s.icon} size={20} />
+            </button>
+          ))}
+        </div>
+      )}
+      {tool === 'stamp' && (
+        <div className="gb-shapes">
+          {STAMPS.map(s => (
+            <button key={s.id} aria-label={s.label} title={s.label} aria-pressed={settings.stamp === s.id}
+              onClick={() => onChange({ ...settings, stamp: s.id })}>
+              <svg width={20} height={20} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                <path d={stampSvgPath(s.id)} fill="currentColor" fillRule="evenodd" />
+              </svg>
             </button>
           ))}
         </div>

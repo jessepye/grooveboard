@@ -21,6 +21,7 @@ export const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'sticky', label: 'Sticky note', key: 'S' },
   { id: 'text', label: 'Text', key: 'T' },
   { id: 'shape', label: 'Shape', key: 'R' },
+  { id: 'stamp', label: 'Stamp', key: 'M' },
   { id: 'laser', label: 'Laser pointer', key: 'L' },
 ]
 

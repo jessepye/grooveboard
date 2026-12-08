@@ -10,7 +10,7 @@ import {
   PAGE_HEIGHT, PAGE_WIDTH, pageItems,
   type Background, type Item, type Peer, type Sticky, type TextBox,
 } from '@grooveboard/shared'
-import { drawItems, drawLaser, drawShape, drawStroke, LASER_FADE_MS } from '../drawing/render'
+import { drawItems, drawLaser, drawShape, drawStamp, drawStroke, LASER_FADE_MS } from '../drawing/render'
 import { itemBounds, newSticky, newText, startGesture, type Gesture, type GestureTarget, type ToolSettings } from '../drawing/gestures'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { Icon } from './Icon'
@@ -114,6 +114,7 @@ export function PageSurface(props: PageSurfaceProps) {
       const p = g?.preview
       if (p?.kind === 'ink' && g?.kind === 'ink') drawStroke(ctx, p)
       else if (p?.kind === 'shape') drawShape(ctx, p)
+      else if (p?.kind === 'stamp') drawStamp(ctx, p)
       else if (p?.kind === 'laser') {
         drawLaser(ctx, p.pts, p.times, now)
         animating = true
@@ -298,7 +299,7 @@ export function PageSurface(props: PageSurfaceProps) {
         <canvas ref={baseRef} style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT }} aria-hidden="true" />
         <canvas ref={overlayRef} className="gb-overlay" style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT }} aria-hidden="true" />
 
-        {selectedItem && (selectedItem.kind === 'stroke' || selectedItem.kind === 'shape' || selectedItem.kind === 'fill') && (
+        {selectedItem && (selectedItem.kind === 'stroke' || selectedItem.kind === 'shape' || selectedItem.kind === 'fill' || selectedItem.kind === 'stamp') && (
           <SelectionBox item={selectedItem} onDelete={() => {
             session.remove(page, [selectedItem.id])
             onSelect(null)

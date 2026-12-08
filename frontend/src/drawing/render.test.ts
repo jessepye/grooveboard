@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Fill, Item, Shape, Stroke } from '@grooveboard/shared'
+import type { Fill, Item, Shape, Stamp, Stroke } from '@grooveboard/shared'
 import { drawItem, drawItems, drawLaser, drawStroke, laserAlpha, arrowHead } from './render'
 
 // A fake 2D context that records what was drawn.
@@ -89,6 +89,15 @@ describe('drawItem', () => {
     const { ctx, calls } = fakeCtx()
     drawItem(ctx, shape({ x1: 50, y1: 40, x2: 0, y2: 0 }))
     expect(calls).toContain('strokeRect(0,0,50,40)')
+  })
+
+  it('draws stamps as solid filled outlines', () => {
+    const { ctx, calls } = fakeCtx()
+    const stamp: Stamp = { id: 'stamp01', t: 3, u: 3, kind: 'stamp', stamp: 'star', color: '#FFB23F', size: 40, x: 100, y: 100 }
+    drawItem(ctx, stamp)
+    expect(calls).toContain('fillStyle=#FFB23F')
+    expect(calls).toContain('globalAlpha=1')
+    expect(calls).toContain('fill(evenodd)')
   })
 
   it('ignores stickies and text (they are HTML on top of the canvas)', () => {
