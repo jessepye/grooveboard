@@ -1,0 +1,160 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { boardIdFromPath, boardPath } from './route'
+import { loadPrefs, savePrefs, rememberBoard, recentBoards, forgetBoard } from './prefs'
+import { History } from './history'
+import { distToSegment, hitItem, appendPoint, roundCoord } from './geometry'
+import type { Shape, Stroke } from '@grooveboard/shared'
+
+const BOARD = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
+
+describe('route', () => {
+  it('reads the board id from /b/<uuid>', () => {
+    expect(boardIdFromPath(`/b/${BOARD}`)).toBe(BOARD)
+    expect(boardIdFromPath(`/b/${BOARD}/`)).toBe(BOARD)
+  })
+
+  it('has no board for the home path or a malformed id', () => {
+    expect(boardIdFromPath('/')).toBeNull()
+    expect(boardIdFromPath('/b/42')).toBeNull()
+    expect(boardIdFromPath('/elsewhere')).toBeNull()
+  })
+
+  it('builds the path for a board', () => {
+    expect(boardPath(BOARD)).toBe(`/b/${BOARD}`)
+  })
+})
+
+describe('prefs', () => {
+  beforeEach(() => localStorage.clear())
+
+  it('makes up a friendly identity once and keeps it', () => {
+    const first = loadPrefs()
+    expect(first.name).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/)
+    expect(loadPrefs().name).toBe(first.name)
+    expect(loadPrefs().color).toBe(first.color)
+  })
+
+  it('saves settings', () => {
+    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbar: 'bottom' })
+    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbar: 'bottom' })
+  })
+
+  it('survives garbage in storage', () => {
+    localStorage.setItem('grooveboard:prefs', '{not json')
+    expect(loadPrefs().theme).toBe('sunny')
+    localStorage.setItem('grooveboard:prefs', JSON.stringify({ theme: 'plaid', name: 'Evil Name' }))
+    expect(loadPrefs().theme).toBe('sunny')
+    expect(loadPrefs().name).not.toBe('Evil Name')
+  })
+
+  it('remembers recent boards, newest first, without duplicates', () => {
+    rememberBoard({ id: 'a', title: 'A', openedAt: 1 })
+    rememberBoard({ id: 'b', title: 'B', openedAt: 2 })
+    rememberBoard({ id: 'a', title: 'A renamed', openedAt: 3 })
+    expect(recentBoards()).toEqual([
+      { id: 'a', title: 'A renamed', openedAt: 3 },
+      { id: 'b', title: 'B', openedAt: 2 },
+    ])
+    forgetBoard('b')
+    expect(recentBoards().map(b => b.id)).toEqual(['a'])
+  })
+
+  it('keeps at most 50 recent boards', () => {
+    for (let i = 0; i < 60; i++) rememberBoard({ id: `b${i}`, title: '', openedAt: i })
+    expect(recentBoards()).toHaveLength(50)
+    expect(recentBoards()[0].id).toBe('b59')
+  })
+})
+
+describe('History (per-person undo)', () => {
+  const entry = (n: number, group?: string) => ({ undo: [`undo${n}`], redo: [`redo${n}`], group })
+
+  it('undoes and redoes in order', () => {
+    const h = new History<string>()
+    h.push(entry(1))
+    h.push(entry(2))
+    expect(h.undo()).toEqual(['undo2'])
+    expect(h.undo()).toEqual(['undo1'])
+    expect(h.undo()).toBeUndefined()
+    expect(h.redo()).toEqual(['redo1'])
+    expect(h.canUndo).toBe(true)
+    expect(h.canRedo).toBe(true)
+  })
+
+  it('forgets the redo stack after a new change', () => {
+    const h = new History<string>()
+    h.push(entry(1))
+    h.undo()
+    h.push(entry(2))
+    expect(h.canRedo).toBe(false)
+  })
+
+  it('merges a gesture into one step: undone in reverse, redone in order', () => {
+    const h = new History<string>()
+    h.push(entry(1, 'drag'))
+    h.push(entry(2, 'drag'))
+    h.push(entry(3, 'other'))
+    expect(h.undo()).toEqual(['undo3'])
+    expect(h.undo()).toEqual(['undo2', 'undo1'])
+    expect(h.redo()).toEqual(['redo1', 'redo2'])
+  })
+
+  it('keeps the last 100 steps', () => {
+    const h = new History<string>()
+    for (let i = 0; i < 120; i++) h.push(entry(i))
+    let n = 0
+    while (h.undo()) n++
+    expect(n).toBe(100)
+  })
+})
+
+describe('geometry', () => {
+  it('measures distance to a segment, clamped to its ends', () => {
+    expect(distToSegment(5, 5, 0, 0, 10, 0)).toBe(5)
+    expect(distToSegment(-3, 4, 0, 0, 10, 0)).toBe(5)
+    expect(distToSegment(3, 4, 0, 0, 0, 0)).toBe(5)
+  })
+
+  const stroke = (pts: number[], over: Partial<Stroke> = {}): Stroke => ({
+    kind: 'stroke', id: 'sssssss1', t: 1, u: 1, tool: 'pen', color: '#000000', size: 4, pts, ...over,
+  })
+  const shape = (over: Partial<Shape>): Shape => ({
+    kind: 'shape', id: 'shape001', t: 1, u: 1, shape: 'rect', color: '#000000', size: 4, x1: 0, y1: 0, x2: 100, y2: 50, ...over,
+  })
+
+  it('hits a stroke near its line, counting its width', () => {
+    const s = stroke([0, 0, 100, 0], { size: 10 })
+    expect(hitItem(s, 50, 12, 8)).toBe(true) // 12 ≤ 8 + 5
+    expect(hitItem(s, 50, 20, 8)).toBe(false)
+    expect(hitItem(stroke([10, 10]), 12, 12, 2)).toBe(true) // a dot
+  })
+
+  it('never hits pixel-eraser rubs (removing one would bring ink back)', () => {
+    expect(hitItem(stroke([0, 0, 100, 0], { tool: 'eraser' }), 50, 0, 8)).toBe(false)
+  })
+
+  it('hits a rectangle on its outline, not in its middle', () => {
+    expect(hitItem(shape({}), 50, 0, 4)).toBe(true)
+    expect(hitItem(shape({}), 100, 25, 4)).toBe(true)
+    expect(hitItem(shape({}), 50, 25, 4)).toBe(false)
+  })
+
+  it('hits an ellipse on its outline', () => {
+    const e = shape({ shape: 'ellipse', x1: 0, y1: 0, x2: 100, y2: 100 })
+    expect(hitItem(e, 100, 50, 4)).toBe(true)
+    expect(hitItem(e, 50, 50, 4)).toBe(false)
+  })
+
+  it('hits lines and arrows along their length', () => {
+    expect(hitItem(shape({ shape: 'line', x1: 0, y1: 0, x2: 100, y2: 100 }), 50, 50, 4)).toBe(true)
+    expect(hitItem(shape({ shape: 'arrow', x1: 0, y1: 0, x2: 100, y2: 100 }), 90, 10, 4)).toBe(false)
+  })
+
+  it('adds a point only when it moved far enough, rounded to a tenth', () => {
+    const pts = [10, 10]
+    expect(appendPoint(pts, 10.2, 10.1, 1)).toBe(false)
+    expect(appendPoint(pts, 12.345, 10, 1)).toBe(true)
+    expect(pts).toEqual([10, 10, 12.3, 10])
+    expect(roundCoord(1.25)).toBe(1.3)
+  })
+})

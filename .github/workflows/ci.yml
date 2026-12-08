@@ -1,0 +1,49 @@
+# Checks every push and pull request: lint, types, tests (the DynamoDB tests against
+# DynamoDB Local), the builds, and the AWS templates. Needs no AWS account.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:latest
+        ports: ['8000:8000']
+    env:
+      DYNAMODB_ENDPOINT: http://localhost:8000
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: local       # DynamoDB Local accepts any keys
+      AWS_SECRET_ACCESS_KEY: local
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - name: Check the AWS templates
+        run: |
+          python -m pip install --quiet cfn-lint
+          cfn-lint infra/template.yaml infra/github-deploy-role.yaml

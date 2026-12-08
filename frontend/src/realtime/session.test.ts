@@ -1,0 +1,324 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { pageItems, type ClientMessage, type ServerMessage, type Sticky, type Stroke } from '@grooveboard/shared'
+import { BoardSession, pace, ROOM_COPIES_PER_SECOND, type SocketLike } from './session'
+
+const BOARD = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
+const ME = { name: 'Happy Panda', color: '#F25B3A' }
+
+class FakeSocket implements SocketLike {
+  static all: FakeSocket[] = []
+  readyState = 0
+  sent: ClientMessage[] = []
+  onopen: (() => void) | null = null
+  onmessage: ((e: { data: string }) => void) | null = null
+  onclose: (() => void) | null = null
+  onerror: (() => void) | null = null
+  constructor(public url: string) {
+    FakeSocket.all.push(this)
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data))
+  }
+  close() {
+    this.readyState = 3
+    this.onclose?.()
+  }
+  // test helpers
+  open() {
+    this.readyState = 1
+    this.onopen?.()
+  }
+  receive(msg: ServerMessage) {
+    this.onmessage?.({ data: JSON.stringify(msg) })
+  }
+  drop() {
+    this.readyState = 3
+    this.onclose?.()
+  }
+  types() {
+    return this.sent.map(m => m.type)
+  }
+}
+
+const stroke = (id: string, t = 100, over: Partial<Stroke> = {}): Stroke => ({
+  kind: 'stroke', id, t, u: t, tool: 'pen', color: '#2A2118', size: 4, pts: [1, 2, 3, 4], ...over,
+})
+const sticky = (id: string, over: Partial<Sticky> = {}): Sticky => ({
+  kind: 'sticky', id, t: 100, u: 100, x: 10, y: 10, color: '#FFE066', rot: 0, text: '', ...over,
+})
+
+const welcome = (peers: { id: string; name: string; color: string }[] = []): ServerMessage => ({
+  type: 'welcome', you: 'me', peers, meta: { title: '', pages: 1, background: 'blank' },
+})
+
+describe('BoardSession', () => {
+  let session: BoardSession
+  const sock = () => FakeSocket.all.at(-1)!
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_800_000_000_000)
+    FakeSocket.all = []
+    session = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: ME, socket: url => new FakeSocket(url) })
+    session.start()
+  })
+  afterEach(() => {
+    session.stop()
+    vi.useRealTimers()
+  })
+
+  const join = (peers: { id: string; name: string; color: string }[] = [], items: ServerMessage & { type: 'state' } = { type: 'state', items: [], done: true }) => {
+    sock().open()
+    sock().receive(welcome(peers))
+    sock().receive(items)
+  }
+
+  it('connects to the board and says hello', () => {
+    expect(sock().url).toBe(`ws://test/?board=${BOARD}`)
+    expect(session.getSnapshot().status).toBe('connecting')
+    sock().open()
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME }])
+  })
+
+  it('loads the board from chunked state, holding changes that arrive meanwhile', () => {
+    sock().open()
+    sock().receive(welcome([{ id: 'p1', name: 'Brave Otter', color: '#4FB3E8' }]))
+    sock().receive({ type: 'state', items: [{ page: 0, item: stroke('aaaaaa') }], done: false })
+    sock().receive({ type: 'del', page: 0, ids: ['aaaaaa'] }) // arrives before the board finished loading
+    sock().receive({ type: 'add', page: 1, items: [stroke('cccccc')] })
+    expect(session.getSnapshot().status).toBe('connecting')
+    sock().receive({ type: 'state', items: [{ page: 0, item: stroke('bbbbbb') }], done: true })
+
+    const s = session.getSnapshot()
+    expect(s.status).toBe('live')
+    expect(s.me).toBe('me')
+    expect(s.peers).toEqual([{ id: 'p1', name: 'Brave Otter', color: '#4FB3E8' }])
+    expect(pageItems(s.board, 0).map(i => i.id)).toEqual(['bbbbbb'])
+    expect(pageItems(s.board, 1).map(i => i.id)).toEqual(['cccccc'])
+  })
+
+  it('keeps what you draw before the board loads, and sends it once joined', () => {
+    session.add(0, [stroke('mine01')])
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['mine01'])
+    expect(session.getSnapshot().pending).toBe(1)
+    join([], { type: 'state', items: [{ page: 0, item: stroke('theirs', 50) }], done: true })
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['theirs', 'mine01'])
+    expect(sock().types()).toEqual(['hello', 'add'])
+    expect(session.getSnapshot().pending).toBe(0)
+  })
+
+  it('sends changes straight away once live, and applies other people’s', () => {
+    join()
+    session.add(0, [stroke('mine01')])
+    expect(sock().sent.at(-1)).toEqual({ type: 'add', page: 0, items: [stroke('mine01')] })
+    sock().receive({ type: 'add', page: 0, items: [stroke('theirs', 5000)] })
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['mine01', 'theirs'])
+    // The clock moved past the time it saw, so the next thing drawn sorts on top.
+    expect(session.clock.next()).toBeGreaterThan(5000)
+  })
+
+  it('undoes and redoes your own changes, not other people’s', () => {
+    join()
+    session.add(0, [stroke('mine01')])
+    sock().receive({ type: 'add', page: 0, items: [stroke('theirs')] })
+    expect(session.getSnapshot().canUndo).toBe(true)
+    session.undo()
+    expect(sock().sent.at(-1)).toEqual({ type: 'del', page: 0, ids: ['mine01'] })
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['theirs'])
+    session.redo()
+    const redo = sock().sent.at(-1) as Extract<ClientMessage, { type: 'add' }>
+    expect(redo.type).toBe('add')
+    expect(redo.items[0].id).toBe('mine01')
+    expect(redo.items[0].u).toBeGreaterThan(100) // newer than the original, so it wins
+  })
+
+  it('makes one undo step of a whole erasing gesture, and sends the deletes together', () => {
+    join()
+    sock().receive({ type: 'add', page: 0, items: [stroke('aaaaaa'), stroke('bbbbbb')] })
+    session.remove(0, ['aaaaaa'], { group: 'erase-1' })
+    session.remove(0, ['bbbbbb'], { group: 'erase-1' })
+    expect(sock().types()).toEqual(['hello'])
+    vi.advanceTimersByTime(150)
+    expect(sock().sent.at(-1)).toEqual({ type: 'del', page: 0, ids: ['aaaaaa', 'bbbbbb'] })
+    session.undo()
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['aaaaaa', 'bbbbbb'])
+    expect(session.getSnapshot().canUndo).toBe(false)
+  })
+
+  it('sends only the latest of rapid updates (dragging a sticky)', () => {
+    join()
+    session.add(0, [sticky('note01')])
+    for (const x of [20, 30, 40]) session.update(0, sticky('note01', { x, u: session.clock.next() }))
+    vi.advanceTimersByTime(150)
+    const updates = sock().sent.filter(m => m.type === 'update')
+    expect(updates).toHaveLength(1)
+    expect((updates[0] as { item: Sticky }).item.x).toBe(40)
+  })
+
+  it('keeps the order of changes: a waiting delete goes before a later add', () => {
+    join()
+    sock().receive({ type: 'add', page: 0, items: [stroke('aaaaaa')] })
+    session.remove(0, ['aaaaaa'])
+    session.add(0, [stroke('bbbbbb')])
+    expect(sock().types()).toEqual(['hello', 'del', 'add'])
+  })
+
+  it('records an update with its earlier version so it can be undone', () => {
+    join()
+    session.add(0, [sticky('note01', { text: 'before' })])
+    const before = sticky('note01', { text: 'before' })
+    session.update(0, sticky('note01', { text: 'after', u: session.clock.next() }), { before })
+    session.undo()
+    const note = pageItems(session.getSnapshot().board, 0)[0] as Sticky
+    expect(note.text).toBe('before')
+  })
+
+  it('clears a page and can bring it all back', () => {
+    join()
+    sock().receive({ type: 'add', page: 0, items: [stroke('aaaaaa'), stroke('bbbbbb')] })
+    session.clear(0)
+    expect(sock().sent.at(-1)).toEqual({ type: 'clear', page: 0 })
+    expect(pageItems(session.getSnapshot().board, 0)).toEqual([])
+    session.undo()
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['aaaaaa', 'bbbbbb'])
+  })
+
+  it('reconnects after a drop, reloads the board, and resends what was not sent', () => {
+    join()
+    sock().receive({ type: 'add', page: 0, items: [stroke('aaaaaa'), stroke('bbbbbb')] })
+    const first = sock()
+    first.drop()
+    expect(session.getSnapshot().status).toBe('offline')
+    session.add(0, [stroke('offln1')]) // drawn while offline
+    vi.advanceTimersByTime(1000)
+    expect(FakeSocket.all).toHaveLength(2)
+    // While we were away someone erased aaaaaa: the fresh board no longer has it.
+    join([], { type: 'state', items: [{ page: 0, item: stroke('bbbbbb') }], done: true })
+    expect(pageItems(session.getSnapshot().board, 0).map(i => i.id)).toEqual(['bbbbbb', 'offln1'])
+    expect(sock().sent).toContainEqual({ type: 'add', page: 0, items: [stroke('offln1')] })
+  })
+
+  it('takes back items the board had no room for, and says why', () => {
+    join()
+    session.add(0, [stroke('toomuch')])
+    sock().receive({ type: 'error', code: 'board-full', message: 'full', page: 0, ids: ['toomuch'] })
+    expect(pageItems(session.getSnapshot().board, 0)).toEqual([])
+    expect(session.getSnapshot().notice).toEqual({ kind: 'board-full' })
+  })
+
+  it('closes a socket that is still connecting once it opens, without saying hello', () => {
+    session.stop()
+    const s = sock()
+    expect(s.readyState).toBe(0)
+    s.open()
+    expect(s.readyState).toBe(3)
+    expect(s.sent).toEqual([])
+    vi.advanceTimersByTime(60_000)
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('tries again after the board had too many people, when asked', () => {
+    join()
+    sock().receive({ type: 'error', code: 'room-full', message: 'full' })
+    sock().drop()
+    session.rejoin()
+    expect(session.getSnapshot().status).toBe('connecting')
+    expect(FakeSocket.all).toHaveLength(2)
+  })
+
+  it('stops trying when the board has too many people', () => {
+    join()
+    sock().receive({ type: 'error', code: 'room-full', message: 'full' })
+    sock().drop()
+    vi.advanceTimersByTime(60_000)
+    expect(session.getSnapshot().status).toBe('room-full')
+    expect(FakeSocket.all).toHaveLength(1)
+  })
+
+  it('shares the cursor only when someone else is there to see it', () => {
+    join()
+    session.cursor(0, 10, 10)
+    vi.advanceTimersByTime(500)
+    expect(sock().types()).toEqual(['hello'])
+    sock().receive({ type: 'join', peer: { id: 'p1', name: 'Brave Otter', color: '#4FB3E8' } })
+    session.cursor(0, 10, 10)
+    session.cursor(0, 11, 11)
+    session.cursor(0, 12, 12)
+    vi.advanceTimersByTime(500)
+    const cursors = sock().sent.filter(m => m.type === 'cursor')
+    expect(cursors.length).toBeGreaterThanOrEqual(1)
+    expect(cursors.length).toBeLessThan(3)
+    expect(cursors.at(-1)).toEqual({ type: 'cursor', page: 0, x: 12, y: 12 })
+  })
+
+  it('stops sharing the cursor in a big room (every copy costs)', () => {
+    join(Array.from({ length: 15 }, (_, i) => ({ id: `p${i}`, name: 'Brave Otter', color: '#4FB3E8' })))
+    session.cursor(0, 10, 10)
+    vi.advanceTimersByTime(5000)
+    expect(sock().types()).toEqual(['hello'])
+  })
+
+  it('shares ink being drawn in batches, and drops what the finished stroke replaces', () => {
+    const ink = (pts: number[]) => ({ id: 'ink001', tool: 'pen' as const, color: '#000000', size: 4, pts })
+    join()
+    session.live(0, ink([1, 1]))
+    vi.advanceTimersByTime(1000)
+    expect(sock().types()).toEqual(['hello']) // nobody to see it
+    sock().receive({ type: 'join', peer: { id: 'p1', name: 'Brave Otter', color: '#4FB3E8' } })
+    for (let i = 0; i < 10; i++) session.live(0, ink([i, i]))
+    vi.advanceTimersByTime(1000)
+    const lives = sock().sent.filter(m => m.type === 'live')
+    expect(lives.length).toBeGreaterThanOrEqual(1)
+    expect(lives.length).toBeLessThanOrEqual(3)
+    expect(lives.flatMap(m => (m.type === 'live' ? m.ink.pts : []))).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9])
+    session.live(0, ink([20, 20])) // sent at once: the last batch went a while ago
+    session.live(0, ink([21, 21])) // waits for the next batch…
+    session.add(0, [stroke('ink001')]) // …which the finished stroke replaces
+    vi.advanceTimersByTime(1000)
+    const after = sock().sent.filter(m => m.type === 'live')
+    expect(after).toHaveLength(lives.length + 1)
+    expect(after.at(-1)).toMatchObject({ ink: { pts: [20, 20] } })
+  })
+
+  it('tracks who is here, where they point, and the ink they are drawing', () => {
+    join([{ id: 'p1', name: 'Brave Otter', color: '#4FB3E8' }])
+    sock().receive({ type: 'cursor', from: 'p1', page: 0, x: 5, y: 6 })
+    sock().receive({ type: 'live', from: 'p1', page: 0, ink: { id: 'ink001', tool: 'pen', color: '#000000', size: 4, pts: [1, 1] } })
+    sock().receive({ type: 'live', from: 'p1', page: 0, ink: { id: 'ink001', tool: 'pen', color: '#000000', size: 4, pts: [2, 2] } })
+    let s = session.getSnapshot()
+    expect(s.cursors.p1).toMatchObject({ page: 0, x: 5, y: 6 })
+    expect(Object.values(s.live)).toEqual([expect.objectContaining({ from: 'p1', page: 0, pts: [1, 1, 2, 2] })])
+    // The finished stroke replaces the live ink.
+    sock().receive({ type: 'add', page: 0, items: [stroke('ink001')] })
+    expect(session.getSnapshot().live).toEqual({})
+    sock().receive({ type: 'leave', id: 'p1' })
+    s = session.getSnapshot()
+    expect(s.peers).toEqual([])
+    expect(s.cursors.p1).toBeUndefined()
+  })
+
+  it('pings now and then so API Gateway keeps the connection open', () => {
+    join()
+    vi.advanceTimersByTime(5 * 60_000 + 10)
+    expect(sock().types()).toContain('ping')
+  })
+})
+
+describe('pace', () => {
+  it('sends as often as allowed when only one other person is there', () => {
+    expect(pace(1, 150, 2000)).toBe(150)
+  })
+
+  it('slows down as the room grows, so the copies stay within budget', () => {
+    for (const others of [2, 4, 6, 8]) {
+      const ms = pace(others, 50, 10_000)!
+      const copiesPerSecond = ((others + 1) * others * 1000) / ms
+      expect(copiesPerSecond).toBeLessThanOrEqual(ROOM_COPIES_PER_SECOND + 1e-9)
+    }
+  })
+
+  it('stops when it would be too slow to be useful, or nobody would see it', () => {
+    expect(pace(30, 150, 2000)).toBeNull()
+    expect(pace(0, 150, 2000)).toBeNull()
+  })
+})

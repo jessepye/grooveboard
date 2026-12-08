@@ -1,207 +1,205 @@
-// The floating tool palette, ported from the prototype's `Toolbar`
-// (grooveboard-claude-design/whiteboard-parts.jsx).
-//
-// Tapping a different tool selects it; tapping the active tool again toggles its
-// attached popover: color + size for pen/highlighter, modes for the eraser
-// (which also opens on first switch). Clear is a two-tap confirm. The other
-// prototype tools (select, sticky, text, shape, laser) are not ported yet.
+// The floating tool dock (from the prototype's Toolbar): tools, a color/size picker
+// for the drawing tools, eraser modes, shapes, and a two-tap "clear page".
 
-import { useEffect, useState } from 'react'
-import Icon, { type IconStyle } from './Icon'
-import type { DrawTool, EraserMode, Tool } from '../drawing/types'
+import { useEffect, useRef, useState } from 'react'
+import type { ShapeKind } from '@grooveboard/shared'
+import type { ColorTool, SizeTool, Tool, ToolSettings } from '../drawing/gestures'
+import type { ToolbarPosition } from '../lib/prefs'
+import { Icon, type IconName } from './Icon'
+import { COLORS, TOOLS } from './constants'
 
-/** The brand palette, ported from the prototype's `COLORS`. */
-export const COLORS = [
-  { name: 'ink', value: '#2A2118' },
-  { name: 'tomato', value: '#F25B3A' },
-  { name: 'mango', value: '#FFB23F' },
-  { name: 'lemon', value: '#F8E16C' },
-  { name: 'mint', value: '#5DD0A8' },
-  { name: 'sky', value: '#4FB3E8' },
-  { name: 'grape', value: '#8B6CD9' },
-  { name: 'bubblegum', value: '#F08AB8' },
-] as const
-
-export type ToolbarPosition = 'top' | 'bottom' | 'left' | 'right'
-
-const TOOLS: { id: Tool; label: string }[] = [
-  { id: 'pen', label: 'Pen' },
-  { id: 'highlighter', label: 'Highlighter' },
-  { id: 'eraser', label: 'Eraser' },
+const SHAPES: { id: ShapeKind; label: string; icon: IconName }[] = [
+  { id: 'rect', label: 'Rectangle', icon: 'rect' },
+  { id: 'ellipse', label: 'Circle', icon: 'ellipse' },
+  { id: 'line', label: 'Line', icon: 'line' },
+  { id: 'arrow', label: 'Arrow', icon: 'arrow' },
 ]
 
-const hasColor = (t: Tool): t is DrawTool => t === 'pen' || t === 'highlighter'
-
-const ERASER_MODES: { id: EraserMode; title: string; desc: string }[] = [
-  { id: 'pixel', title: 'Pixel eraser', desc: 'Rub away small bits' },
-  { id: 'stroke', title: 'Whole stroke', desc: 'Tap a line to remove it' },
-]
-
-export interface ToolbarProps {
-  tool: Tool
-  setTool: (t: Tool) => void
-  /** Each ink tool's remembered color. */
-  toolColors: Record<DrawTool, string>
-  /** Sets the active ink tool's color. */
-  setColor: (c: string) => void
-  size: number
-  setSize: (n: number) => void
-  eraserMode: EraserMode
-  setEraserMode: (m: EraserMode) => void
-  onClearPage: () => void
-  position?: ToolbarPosition
-  iconStyle?: IconStyle
+const SIZE_RANGE: Record<SizeTool, [number, number]> = {
+  pen: [1, 20], highlighter: [2, 20], eraser: [2, 30], shape: [1, 20], text: [12, 72],
 }
 
-export default function Toolbar({
-  tool,
-  setTool,
-  toolColors,
-  setColor,
-  size,
-  setSize,
-  eraserMode,
-  setEraserMode,
-  onClearPage,
-  position = 'bottom',
-  iconStyle = 'chunky',
-}: ToolbarProps) {
-  // The tool whose popover was last opened. Derived against the current tool
-  // so a popover never outlives a tool switch.
-  const [popoverFor, setPopoverFor] = useState<Tool | null>(null)
-  const openPopover = popoverFor === tool ? tool : null
-  const color = hasColor(tool) ? toolColors[tool] : null
+const isColorTool = (t: Tool): t is ColorTool => t === 'pen' || t === 'highlighter' || t === 'shape' || t === 'text'
+const hasPopover = (t: Tool) => isColorTool(t) || t === 'eraser'
 
-  // Clearing is destructive, so it's a two-tap confirm that disarms itself.
+interface ToolbarProps {
+  settings: ToolSettings
+  onChange(next: ToolSettings): void
+  position: ToolbarPosition
+  onClearPage(): void
+}
+
+export function Toolbar({ settings, onChange, position, onClearPage }: ToolbarProps) {
+  const [open, setOpen] = useState<Tool | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  const { tool } = settings
+
   useEffect(() => {
     if (!confirmClear) return
     const id = setTimeout(() => setConfirmClear(false), 2500)
     return () => clearTimeout(id)
   }, [confirmClear])
 
-  const handleToolClick = (id: Tool) => {
-    if (tool === id) {
-      setPopoverFor(openPopover ? null : id)
-    } else {
-      setTool(id)
-      // The eraser's modes open on first switch so kids discover them.
-      setPopoverFor(id === 'eraser' ? 'eraser' : null)
+  // Close the popover when tapping elsewhere.
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(null)
     }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null)
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  const pick = (id: Tool) => {
+    if (id === tool) {
+      if (hasPopover(id)) setOpen(o => (o === id ? null : id))
+      return
+    }
+    onChange({ ...settings, tool: id })
+    setOpen(id === 'eraser' ? 'eraser' : null)
   }
 
   return (
-    <div
-      className="gb-toolbar"
-      role="toolbar"
-      aria-label="Drawing tools"
-      data-position={position}
-    >
+    <div className={`gb-toolbar ${position}`} ref={ref} role="toolbar" aria-label="Tools" aria-orientation={position === 'left' || position === 'right' ? 'vertical' : 'horizontal'}>
       {TOOLS.map(t => {
-        const active = tool === t.id
+        const active = t.id === tool
         return (
-          <div key={t.id} className="gb-tool-slot">
+          <div className="gb-tool-wrap" key={t.id}>
             <button
               className="gb-tool"
-              aria-label={t.label}
-              title={t.label}
               aria-pressed={active}
-              data-active={active}
-              onClick={() => handleToolClick(t.id)}
+              aria-label={t.label}
+              title={`${t.label} (${t.key})`}
+              aria-haspopup={hasPopover(t.id) ? 'true' : undefined}
+              aria-expanded={hasPopover(t.id) ? open === t.id : undefined}
+              onClick={() => pick(t.id)}
             >
-              <Icon name={t.id} variant={iconStyle} size={22} />
-              {hasColor(t.id) && (
-                <span className="gb-tool-color" style={{ background: toolColors[t.id] }} />
-              )}
+              <Icon name={t.id} size={22} />
+              {isColorTool(t.id) && <span className="gb-tool-color" style={{ background: settings.colors[t.id] }} />}
               {t.id === 'eraser' && active && (
-                <span className="gb-tool-mode" data-mode={eraserMode} />
+                <span className="gb-tool-mode" style={{ background: settings.eraserMode === 'stroke' ? 'var(--gb-tomato)' : 'var(--gb-mango)' }} />
               )}
             </button>
-
-            {active && openPopover && hasColor(t.id) && (
-              <div className="gb-popover gb-popover-colors" onMouseLeave={() => setPopoverFor(null)}>
-                <div className="gb-swatches" role="group" aria-label="Colors">
-                  {COLORS.map(c => (
-                    <button
-                      key={c.name}
-                      className="gb-swatch"
-                      aria-label={`Color ${c.name}`}
-                      aria-pressed={color === c.value}
-                      data-active={color === c.value}
-                      style={{ background: c.value }}
-                      onClick={() => {
-                        setColor(c.value)
-                        setPopoverFor(null)
-                      }}
-                    />
-                  ))}
-                </div>
-                <label className="gb-size">
-                  <span>Size</span>
-                  <input
-                    type="range"
-                    min={2}
-                    max={20}
-                    value={size}
-                    aria-label="Size"
-                    onChange={e => setSize(Number(e.target.value))}
-                  />
-                  <span aria-hidden>{size}</span>
-                </label>
-              </div>
+            {open === t.id && active && isColorTool(t.id) && (
+              <ColorPopover tool={t.id} settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
             )}
-
-            {active && openPopover && t.id === 'eraser' && (
-              <div
-                className="gb-popover gb-popover-modes"
-                role="group"
-                aria-label="Eraser mode"
-                onMouseLeave={() => setPopoverFor(null)}
-              >
-                <div className="gb-popover-title">Eraser</div>
-                {ERASER_MODES.map(m => (
-                  <button
-                    key={m.id}
-                    className="gb-mode"
-                    aria-pressed={eraserMode === m.id}
-                    data-active={eraserMode === m.id}
-                    onClick={() => {
-                      setEraserMode(m.id)
-                      setPopoverFor(null)
-                    }}
-                  >
-                    <span className="gb-mode-dot" data-mode={m.id} />
-                    <span>
-                      <span className="gb-mode-title">{m.title}</span>
-                      <span className="gb-mode-desc">{m.desc}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+            {open === 'eraser' && t.id === 'eraser' && active && (
+              <EraserPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
             )}
           </div>
         )
       })}
 
-      <div className="gb-toolbar-divider" />
+      <div className="gb-toolbar-sep" />
 
-      <button
-        className="gb-clear"
-        data-armed={confirmClear}
-        aria-label={confirmClear ? 'Confirm clear page' : 'Clear page'}
-        title={confirmClear ? 'Tap again to confirm' : 'Clear page'}
-        onClick={() => {
-          if (confirmClear) {
-            onClearPage()
-            setConfirmClear(false)
-          } else {
-            setConfirmClear(true)
-          }
-        }}
-      >
-        <Icon name="trash" variant={iconStyle} size={20} />
-        {confirmClear && <span className="gb-clear-hint">Tap again to clear</span>}
-      </button>
+      <div className="gb-tool-wrap">
+        <button
+          className={`gb-tool${confirmClear ? ' confirm' : ''}`}
+          aria-label={confirmClear ? 'Tap again to clear the page' : 'Clear page'}
+          title={confirmClear ? 'Tap again to clear' : 'Clear page'}
+          onClick={() => {
+            if (confirmClear) {
+              onClearPage()
+              setConfirmClear(false)
+            } else setConfirmClear(true)
+          }}
+        >
+          <Icon name="trash" size={20} />
+        </button>
+        {confirmClear && <span className="gb-tool-tip">Tap again to clear</span>}
+      </div>
+    </div>
+  )
+}
+
+interface PopoverProps {
+  settings: ToolSettings
+  onChange(next: ToolSettings): void
+  onDone(): void
+}
+
+function ColorPopover({ tool, settings, onChange, onDone }: PopoverProps & { tool: ColorTool }) {
+  const color = settings.colors[tool]
+  const size = settings.sizes[tool]
+  const [min, max] = SIZE_RANGE[tool]
+  return (
+    <div className="gb-popover" role="dialog" aria-label={`${tool} options`}>
+      {tool === 'shape' && (
+        <div className="gb-shapes">
+          {SHAPES.map(s => (
+            <button key={s.id} aria-label={s.label} title={s.label} aria-pressed={settings.shape === s.id}
+              onClick={() => onChange({ ...settings, shape: s.id })}>
+              <Icon name={s.icon} size={20} />
+            </button>
+          ))}
+        </div>
+      )}
+      <div className="gb-swatches">
+        {COLORS.map(c => (
+          <button
+            key={c.value}
+            className="gb-swatch"
+            aria-label={c.name}
+            title={c.name}
+            aria-pressed={color === c.value}
+            style={{ background: c.value }}
+            onClick={() => {
+              onChange({ ...settings, colors: { ...settings.colors, [tool]: c.value } })
+              onDone()
+            }}
+          />
+        ))}
+      </div>
+      <label className="gb-size-row">
+        <span className="gb-label">Size</span>
+        <input
+          type="range" min={min} max={max} value={size} aria-label="Size"
+          onChange={e => onChange({ ...settings, sizes: { ...settings.sizes, [tool]: Number(e.target.value) } })}
+        />
+        <output>{size}</output>
+      </label>
+    </div>
+  )
+}
+
+function EraserPopover({ settings, onChange, onDone }: PopoverProps) {
+  const modes = [
+    { id: 'pixel' as const, title: 'Pixel eraser', desc: 'Rub away small bits', color: 'var(--gb-mango)' },
+    { id: 'stroke' as const, title: 'Whole stroke', desc: 'Tap a line to remove it', color: 'var(--gb-tomato)' },
+  ]
+  const [min, max] = SIZE_RANGE.eraser
+  return (
+    <div className="gb-popover" role="dialog" aria-label="Eraser options">
+      <div className="gb-label" style={{ padding: '2px 4px 6px' }}>Eraser</div>
+      <div className="gb-choice-list">
+        {modes.map(m => (
+          <button key={m.id} className="gb-choice" aria-pressed={settings.eraserMode === m.id}
+            onClick={() => {
+              onChange({ ...settings, eraserMode: m.id })
+              onDone()
+            }}>
+            <span className="gb-choice-mark" style={{ background: m.color }} />
+            <span>
+              <div className="gb-choice-title">{m.title}</div>
+              <div className="gb-choice-desc">{m.desc}</div>
+            </span>
+          </button>
+        ))}
+      </div>
+      <label className="gb-size-row">
+        <span className="gb-label">Size</span>
+        <input
+          type="range" min={min} max={max} value={settings.sizes.eraser} aria-label="Size"
+          onChange={e => onChange({ ...settings, sizes: { ...settings.sizes, eraser: Number(e.target.value) } })}
+        />
+        <output>{settings.sizes.eraser}</output>
+      </label>
     </div>
   )
 }

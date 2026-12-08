@@ -1,0 +1,233 @@
+// The wire protocol between the browser and the realtime service: JSON text messages
+// over one WebSocket per board. API Gateway passes every message to the realtime function.
+//
+// Browser → service                       Service → browser
+//   hello  {name, color}  once, on open      welcome {you, peers, meta}   reply to hello
+//   add    {page, items}                     state   {items, done}        the board, in chunks
+//   update {page, item}                      add / update / del / meta    someone's change
+//   del    {page, ids}                       join {peer} / leave {id}     who's here
+//   clear  {page}                            cursor {from, page, x, y}    where they point
+//   meta   {meta}                            live {from, page, ink}       ink being drawn
+//   cursor {page, x, y} | {page: null}       error {code, message}
+//   live   {page, ink}
+//   ping   keeps the connection open (API Gateway closes it after 10 idle minutes)
+//
+// `clear` is answered with `del` messages naming what was removed, sent to everyone
+// including the sender, so screens agree even when a stroke lands during the clear.
+//
+// Every message from a browser goes through parseClientMessage before anything acts on
+// it: unknown types and fields are dropped, sizes and ranges are checked.
+
+import { LIMITS } from './limits'
+import { isFriendlyName, isPeerColor } from './names'
+import { isItemId } from './ids'
+import {
+  BACKGROUNDS, INK_TOOLS, PAGE_HEIGHT, PAGE_WIDTH, SHAPE_KINDS,
+  type BoardMeta, type Item, type LiveInk, type PagedItem, type Peer,
+} from './model'
+
+/** API Gateway refuses WebSocket messages over 128 KB. */
+export const MAX_MESSAGE_BYTES = 128 * 1024
+
+export type ClientMessage =
+  | { type: 'hello'; name: string; color: string }
+  | { type: 'add'; page: number; items: Item[] }
+  | { type: 'update'; page: number; item: Item }
+  | { type: 'del'; page: number; ids: string[] }
+  | { type: 'clear'; page: number }
+  | { type: 'meta'; meta: Partial<BoardMeta> }
+  | { type: 'cursor'; page: number; x: number; y: number }
+  | { type: 'cursor'; page: null }
+  | { type: 'live'; page: number; ink: LiveInk }
+  | { type: 'ping' }
+
+export type ErrorCode =
+  | 'invalid' // the message failed validation
+  | 'board-full' // the board reached its item or size limit
+  | 'room-full' // too many people on the board
+  | 'not-joined' // a message before hello, or from an unknown connection
+  | 'unavailable' // the service is switched off
+
+export type ServerMessage =
+  | { type: 'welcome'; you: string; peers: Peer[]; meta: BoardMeta }
+  | { type: 'state'; items: PagedItem[]; done: boolean }
+  | { type: 'add'; page: number; items: Item[] }
+  | { type: 'update'; page: number; item: Item }
+  | { type: 'del'; page: number; ids: string[] }
+  | { type: 'meta'; meta: Partial<BoardMeta> }
+  | { type: 'join'; peer: Peer }
+  | { type: 'leave'; id: string }
+  | { type: 'cursor'; from: string; page: number | null; x?: number; y?: number }
+  | { type: 'live'; from: string; page: number; ink: LiveInk }
+  /** For board-full, `page` and `ids` name the items that were not stored. */
+  | { type: 'error'; code: ErrorCode; message: string; page?: number; ids?: string[] }
+
+export type ParseResult<T> = { ok: true; msg: T } | { ok: false; error: string }
+
+export const encodeServerMessage = (msg: ServerMessage): string => JSON.stringify(msg)
+export const encodeClientMessage = (msg: ClientMessage): string => JSON.stringify(msg)
+
+// ─── validation helpers ─────────────────────────────────────────────────────
+// Each check throws Invalid with a short reason; parseClientMessage turns that into
+// a result. Validators build fresh objects, so unknown fields never get through.
+
+class Invalid extends Error {}
+const fail = (why: string): never => {
+  throw new Invalid(why)
+}
+
+type Obj = Record<string, unknown>
+const obj = (v: unknown, what: string): Obj =>
+  typeof v === 'object' && v !== null && !Array.isArray(v) ? (v as Obj) : fail(`${what} must be an object`)
+
+const num = (v: unknown, what: string, min: number, max: number): number =>
+  typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max ? v : fail(`${what} out of range`)
+
+const int = (v: unknown, what: string, min: number, max: number): number =>
+  Number.isInteger(v) ? num(v, what, min, max) : fail(`${what} must be a whole number`)
+
+const str = (v: unknown, what: string, max: number): string =>
+  typeof v === 'string' && v.length <= max ? v : fail(`${what} must be text of at most ${max} characters`)
+
+const oneOf = <T extends string>(v: unknown, what: string, options: readonly T[]): T =>
+  options.includes(v as T) ? (v as T) : fail(`${what} is not one of ${options.join(', ')}`)
+
+const HEX = /^#[0-9a-fA-F]{6}$/
+const color = (v: unknown): string => (typeof v === 'string' && HEX.test(v) ? v : fail('color must be #rrggbb'))
+const id = (v: unknown): string => (isItemId(v) ? v : fail('bad id'))
+
+const M = LIMITS.coordinateMargin
+const cx = (v: unknown, what = 'x') => num(v, what, -M, PAGE_WIDTH + M)
+const cy = (v: unknown, what = 'y') => num(v, what, -M, PAGE_HEIGHT + M)
+const page = (v: unknown) => int(v, 'page', 0, LIMITS.maxPages - 1)
+
+function points(v: unknown, maxCoords: number): number[] {
+  if (!Array.isArray(v) || v.length < 2 || v.length % 2 !== 0 || v.length > maxCoords) fail('pts must hold 1 or more x,y pairs')
+  const pts = v as unknown[]
+  return pts.map((p, i) => (i % 2 === 0 ? cx(p) : cy(p)))
+}
+
+function times(o: Obj, now: number) {
+  const latest = now + LIMITS.maxClockSkewMs
+  return { t: int(o.t, 't', 1, latest), u: int(o.u, 'u', 1, latest) }
+}
+
+/** Checks one board item; returns a clean copy. `now` bounds its times. */
+export function parseItem(v: unknown, now: number): Item {
+  const o = obj(v, 'item')
+  const base = { id: id(o.id), ...times(o, now) }
+  switch (o.kind) {
+    case 'stroke':
+      return {
+        kind: 'stroke', ...base,
+        tool: oneOf(o.tool, 'tool', INK_TOOLS),
+        color: color(o.color),
+        size: num(o.size, 'size', 0.5, LIMITS.maxSize),
+        pts: points(o.pts, LIMITS.maxStrokePoints * 2),
+      }
+    case 'shape':
+      return {
+        kind: 'shape', ...base,
+        shape: oneOf(o.shape, 'shape', SHAPE_KINDS),
+        color: color(o.color),
+        size: num(o.size, 'size', 0.5, LIMITS.maxSize),
+        x1: cx(o.x1), y1: cy(o.y1), x2: cx(o.x2), y2: cy(o.y2),
+      }
+    case 'sticky':
+      return {
+        kind: 'sticky', ...base,
+        x: num(o.x, 'x', 0, PAGE_WIDTH), y: num(o.y, 'y', 0, PAGE_HEIGHT),
+        color: color(o.color),
+        rot: num(o.rot, 'rot', -10, 10),
+        text: str(o.text, 'text', LIMITS.maxTextLength),
+      }
+    case 'text':
+      return {
+        kind: 'text', ...base,
+        x: num(o.x, 'x', 0, PAGE_WIDTH), y: num(o.y, 'y', 0, PAGE_HEIGHT),
+        color: color(o.color),
+        size: num(o.size, 'size', LIMITS.minFontSize, LIMITS.maxFontSize),
+        text: str(o.text, 'text', LIMITS.maxTextLength),
+      }
+    default:
+      return fail('unknown item kind')
+  }
+}
+
+function parseMeta(v: unknown): Partial<BoardMeta> {
+  const o = obj(v, 'meta')
+  const meta: Partial<BoardMeta> = {}
+  if (o.title !== undefined) meta.title = str(o.title, 'title', LIMITS.maxTitleLength)
+  if (o.pages !== undefined) meta.pages = int(o.pages, 'pages', 1, LIMITS.maxPages)
+  if (o.background !== undefined) meta.background = oneOf(o.background, 'background', BACKGROUNDS)
+  if (Object.keys(meta).length === 0) fail('meta must change something')
+  return meta
+}
+
+function parseLive(v: unknown): LiveInk {
+  const o = obj(v, 'ink')
+  return {
+    id: id(o.id),
+    tool: oneOf(o.tool, 'tool', [...INK_TOOLS, 'laser'] as const),
+    color: color(o.color),
+    size: num(o.size, 'size', 0.5, LIMITS.maxSize),
+    pts: points(o.pts, LIMITS.maxLivePoints),
+  }
+}
+
+function list<T>(v: unknown, what: string, max: number, each: (x: unknown) => T): T[] {
+  if (!Array.isArray(v) || v.length === 0 || v.length > max) fail(`${what} must hold 1 to ${max} entries`)
+  return (v as unknown[]).map(each)
+}
+
+/**
+ * Parses and checks one message from a browser. `now` (the server's clock) bounds the
+ * times on items, so nobody can pin their strokes on top of everything drawn later.
+ */
+export function parseClientMessage(raw: string, now: number = Date.now()): ParseResult<ClientMessage> {
+  // UTF-16 length is at most the UTF-8 byte length's upper bound we care about here;
+  // check bytes exactly only when it could matter.
+  if (raw.length > MAX_MESSAGE_BYTES || (raw.length * 3 > MAX_MESSAGE_BYTES && new TextEncoder().encode(raw).length > MAX_MESSAGE_BYTES)) {
+    return { ok: false, error: 'message too large' }
+  }
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return { ok: false, error: 'not JSON' }
+  }
+  try {
+    return { ok: true, msg: toMessage(obj(data, 'message'), now) }
+  } catch (err) {
+    if (err instanceof Invalid) return { ok: false, error: err.message }
+    throw err
+  }
+}
+
+function toMessage(o: Obj, now: number): ClientMessage {
+  switch (o.type) {
+    case 'hello':
+      if (!isFriendlyName(o.name)) fail('name must come from the name lists')
+      if (!isPeerColor(o.color)) fail('color must come from the peer colors')
+      return { type: 'hello', name: o.name as string, color: o.color as string }
+    case 'add':
+      return { type: 'add', page: page(o.page), items: list(o.items, 'items', LIMITS.maxItemsPerMessage, i => parseItem(i, now)) }
+    case 'update':
+      return { type: 'update', page: page(o.page), item: parseItem(o.item, now) }
+    case 'del':
+      return { type: 'del', page: page(o.page), ids: list(o.ids, 'ids', LIMITS.maxIdsPerMessage, id) }
+    case 'clear':
+      return { type: 'clear', page: page(o.page) }
+    case 'meta':
+      return { type: 'meta', meta: parseMeta(o.meta) }
+    case 'cursor':
+      if (o.page === null) return { type: 'cursor', page: null }
+      return { type: 'cursor', page: page(o.page), x: cx(o.x), y: cy(o.y) }
+    case 'live':
+      return { type: 'live', page: page(o.page), ink: parseLive(o.ink) }
+    case 'ping':
+      return { type: 'ping' }
+    default:
+      return fail('unknown message type')
+  }
+}

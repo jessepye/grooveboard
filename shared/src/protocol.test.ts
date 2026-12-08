@@ -1,0 +1,132 @@
+import { describe, expect, it } from 'vitest'
+import { parseClientMessage, encodeServerMessage, MAX_MESSAGE_BYTES } from './protocol'
+import { LIMITS } from './limits'
+import type { Stroke, Sticky } from './model'
+
+const NOW = 1_800_000_000_000
+
+const stroke = (over: Partial<Stroke> = {}): Stroke => ({
+  kind: 'stroke',
+  id: 'abcdef123456',
+  t: NOW - 10,
+  u: NOW - 10,
+  tool: 'pen',
+  color: '#2A2118',
+  size: 4,
+  pts: [10, 10, 20, 20],
+  ...over,
+})
+
+const sticky = (over: Partial<Sticky> = {}): Sticky => ({
+  kind: 'sticky',
+  id: 'sticky000001',
+  t: NOW - 5,
+  u: NOW - 5,
+  x: 100,
+  y: 120,
+  color: '#FFE066',
+  rot: 1.5,
+  text: 'Count by 2s!',
+  ...over,
+})
+
+const parse = (msg: unknown) => parseClientMessage(JSON.stringify(msg), NOW)
+
+describe('parseClientMessage', () => {
+  it('accepts a hello with a friendly name and a peer color', () => {
+    const r = parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A' })
+    expect(r).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A' } })
+  })
+
+  it('refuses free-text names: names come from the shared word lists only', () => {
+    expect(parse({ type: 'hello', name: 'anything I like', color: '#F25B3A' }).ok).toBe(false)
+  })
+
+  it('accepts an add of strokes and stickies, keeping only known fields', () => {
+    const r = parse({ type: 'add', page: 0, items: [{ ...stroke(), extra: 'x' }, sticky()] })
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.msg).toEqual({ type: 'add', page: 0, items: [stroke(), sticky()] })
+  })
+
+  it('accepts shapes and text boxes', () => {
+    const shape = { kind: 'shape', id: 'shape0000001', t: NOW, u: NOW, shape: 'arrow', color: '#4FB3E8', size: 4, x1: 1, y1: 2, x2: 300, y2: 400 }
+    const text = { kind: 'text', id: 'text00000001', t: NOW, u: NOW, x: 50, y: 60, color: '#2A2118', size: 24, text: 'Hello' }
+    expect(parse({ type: 'add', page: 2, items: [shape, text] })).toEqual({ ok: true, msg: { type: 'add', page: 2, items: [shape, text] } })
+  })
+
+  it('accepts a one-point stroke (a dot)', () => {
+    expect(parse({ type: 'add', page: 0, items: [stroke({ pts: [5, 5] })] }).ok).toBe(true)
+  })
+
+  it.each([
+    ['an odd number of coordinates', { pts: [1, 2, 3] }],
+    ['no points', { pts: [] }],
+    ['too many points', { pts: Array(LIMITS.maxStrokePoints * 2 + 2).fill(1) }],
+    ['a non-number coordinate', { pts: [1, 'x'] }],
+    ['a coordinate far off the page', { pts: [1, 99999] }],
+    ['a bad color', { color: 'red' }],
+    ['an unknown tool', { tool: 'flamethrower' }],
+    ['a zero size', { size: 0 }],
+    ['a huge size', { size: 1000 }],
+    ['a bad id', { id: 'no spaces allowed' }],
+    ['a creation time far in the future', { t: NOW + 2 * 3600_000 }],
+    ['a non-integer time', { t: 1.5 }],
+  ])('rejects a stroke with %s', (_label, over) => {
+    expect(parse({ type: 'add', page: 0, items: [stroke(over as Partial<Stroke>)] }).ok).toBe(false)
+  })
+
+  it('rejects sticky text over the length limit', () => {
+    expect(parse({ type: 'add', page: 0, items: [sticky({ text: 'x'.repeat(LIMITS.maxTextLength + 1) })] }).ok).toBe(false)
+  })
+
+  it.each([
+    ['a negative page', { type: 'clear', page: -1 }],
+    ['a page past the limit', { type: 'clear', page: LIMITS.maxPages }],
+    ['a fractional page', { type: 'clear', page: 0.5 }],
+    ['an empty add', { type: 'add', page: 0, items: [] }],
+    ['too many items in one add', { type: 'add', page: 0, items: Array(LIMITS.maxItemsPerMessage + 1).fill(stroke()) }],
+    ['an empty delete', { type: 'del', page: 0, ids: [] }],
+    ['an unknown type', { type: 'explode' }],
+    ['a cursor off in space', { type: 'cursor', page: 0, x: 1e9, y: 0 }],
+  ])('rejects %s', (_label, msg) => {
+    expect(parse(msg).ok).toBe(false)
+  })
+
+  it('accepts update, del, clear, meta, cursor, live and ping', () => {
+    expect(parse({ type: 'update', page: 0, item: sticky() }).ok).toBe(true)
+    expect(parse({ type: 'del', page: 0, ids: ['abcdef123456'] }).ok).toBe(true)
+    expect(parse({ type: 'clear', page: 3 }).ok).toBe(true)
+    expect(parse({ type: 'meta', meta: { title: "Mrs. Park's Math Class" } }).ok).toBe(true)
+    expect(parse({ type: 'meta', meta: { pages: 3, background: 'lines' } }).ok).toBe(true)
+    expect(parse({ type: 'cursor', page: 0, x: 10, y: 20 }).ok).toBe(true)
+    expect(parse({ type: 'cursor', page: null })).toEqual({ ok: true, msg: { type: 'cursor', page: null } })
+    expect(parse({ type: 'live', page: 0, ink: { id: 'abcdef123456', tool: 'laser', color: '#F25B3A', size: 6, pts: [1, 2] } }).ok).toBe(true)
+    expect(parse({ type: 'ping' })).toEqual({ ok: true, msg: { type: 'ping' } })
+  })
+
+  it('rejects meta changes that are empty or out of range', () => {
+    expect(parse({ type: 'meta', meta: {} }).ok).toBe(false)
+    expect(parse({ type: 'meta', meta: { pages: 0 } }).ok).toBe(false)
+    expect(parse({ type: 'meta', meta: { pages: LIMITS.maxPages + 1 } }).ok).toBe(false)
+    expect(parse({ type: 'meta', meta: { background: 'plaid' } }).ok).toBe(false)
+    expect(parse({ type: 'meta', meta: { title: 'x'.repeat(LIMITS.maxTitleLength + 1) } }).ok).toBe(false)
+  })
+
+  it('rejects text that is not JSON, or JSON that is not an object', () => {
+    expect(parseClientMessage('{not json', NOW).ok).toBe(false)
+    expect(parseClientMessage('[1,2]', NOW).ok).toBe(false)
+    expect(parseClientMessage('null', NOW).ok).toBe(false)
+  })
+
+  it('rejects messages bigger than API Gateway would carry', () => {
+    const big = JSON.stringify({ type: 'ping', pad: 'x'.repeat(MAX_MESSAGE_BYTES) })
+    expect(parseClientMessage(big, NOW).ok).toBe(false)
+  })
+})
+
+describe('encodeServerMessage', () => {
+  it('serializes to JSON', () => {
+    expect(JSON.parse(encodeServerMessage({ type: 'leave', id: 'c1' }))).toEqual({ type: 'leave', id: 'c1' })
+  })
+})

@@ -1,0 +1,70 @@
+# How GrooveBoard works
+
+The short version: a static React app, and a realtime service made of one Lambda function
+behind an API Gateway WebSocket API, keeping boards in DynamoDB. AWS details and costs are
+in `infra/README.md`; this file is about the design.
+
+## Packages
+
+| | |
+|---|---|
+| `shared/` | The board model, the wire protocol and its validation, the board reducer, limits. Used by both sides, so they can't disagree. |
+| `backend/` | The realtime service (`src/realtime/`), storage (`src/store/`: DynamoDB, and in-memory for tests and local dev), board retention (`src/cleanup/`), the cost breaker (`src/breaker/`), and a local WebSocket server that runs the same code (`src/local/`). |
+| `frontend/` | The app. `src/realtime/session.ts` is the client side of the protocol; `src/drawing/` turns pointer input into board changes and draws them; `src/components/` is the UI, ported from `grooveboard-claude-design/`. |
+| `infra/` | The CloudFormation (SAM) template, the deploy script, the GitHub deploy role. |
+
+## A board
+
+A board is pages of **items**: strokes (pen, highlighter, pixel-eraser rubs), shapes,
+sticky notes and text boxes, plus settings (title, page count, paper). Every item has an
+`id`, `t` (when it was made: drawing order) and `u` (when it was last changed).
+Coordinates are page units (1100×850), whatever the zoom.
+
+## Sync model: one item, one write
+
+Changes are small operations on items: `add`, `update`, `del`, `clear`, `meta`. The
+service checks each one (`shared/src/protocol.ts`), stores it, and sends it to the board's
+other connections. Concurrent edits settle by **last writer wins per item**, using `u`,
+which comes from a hybrid logical clock (`shared/src/clock.ts`) so it moves forward even
+when computers' clocks disagree. Every operation is safe to repeat, so a browser that lost
+its connection simply sends its recent changes again.
+
+Why not Yjs, the CRDT the roadmap had picked: on Lambda the service holds no memory
+between messages, so every change would mean loading, merging and saving the board's
+whole Yjs document, which also outgrows DynamoDB's 400 KB item limit. Whiteboard items
+rarely conflict below the item level (two people dragging the same sticky is the case,
+and last-writer-wins is what anyone expects there), so per-item operations give the same
+result for a fraction of the cost: one small DynamoDB write per change.
+
+**Joining:** `hello` → `welcome` (who's here) → `state` in chunks (the board). Changes
+that arrive meanwhile are held until the last chunk. Then the browser's unsent changes
+(the outbox, kept while offline) are applied on top and sent.
+
+**Undo** is per person (`frontend/src/lib/history.ts`): it undoes your own changes with
+inverse operations, never other people's work. An undone or redone item gets a fresh `u`,
+so it wins over the version it replaces.
+
+## Costs shape the protocol
+
+API Gateway bills every message, including every copy the service sends out, and Lambda
+runs once per incoming message. So:
+
+- cursors and ink-in-progress are sent only when someone else is on the board, and paced
+  by room size (`pace` in `session.ts`): a room's total stays near 40 copies a second;
+- deletes from one erasing gesture, and drag positions, are batched;
+- `clear` is one message, answered with the deleted ids;
+- the browser pings every 5 minutes (API Gateway closes idle connections at 10) and
+  reconnects after the 2-hour connection limit.
+
+## Limits (`shared/src/limits.ts`)
+
+Per board: 20 pages, 10,000 items, 5 MB, 40 people. Per message: 128 KB (API Gateway's
+limit), 200 items, 2,000 points a stroke. Per connection: 200 messages per 10 seconds.
+Per IP address: 50 connections (stored only as a salted hash). Names are made up by the
+app from word lists ("Brave Otter"); there is no free-text name, and there are no accounts.
+
+## Retention
+
+A board's settings item carries `expiresAt`, 30 days after the board was last opened or
+changed. DynamoDB's TTL deletes it; the deletion arrives on the table's stream, and the
+cleanup function deletes the rest of the board.

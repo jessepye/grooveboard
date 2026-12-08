@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest'
+import type { Item, Shape, Stroke } from '@grooveboard/shared'
+import { drawItem, drawItems, laserAlpha, arrowHead } from './render'
+
+// A fake 2D context that records what was drawn.
+function fakeCtx() {
+  const calls: string[] = []
+  const state: Record<string, unknown> = {}
+  const ctx = new Proxy({} as CanvasRenderingContext2D, {
+    get(_t, prop: string) {
+      if (prop in state) return state[prop]
+      return (...args: unknown[]) => calls.push(`${prop}(${args.map(a => (typeof a === 'number' ? Math.round(a) : a)).join(',')})`)
+    },
+    set(_t, prop: string, value) {
+      state[prop] = value
+      calls.push(`${prop}=${value}`)
+      return true
+    },
+  })
+  return { ctx, calls }
+}
+
+const stroke = (over: Partial<Stroke> = {}): Stroke => ({
+  id: 'abcdef1', t: 1, u: 1, kind: 'stroke', tool: 'pen', color: '#112233', size: 4, pts: [0, 0, 10, 0, 10, 10], ...over,
+})
+const shape = (over: Partial<Shape> = {}): Shape => ({
+  id: 'shape01', t: 2, u: 2, kind: 'shape', shape: 'rect', color: '#445566', size: 3, x1: 0, y1: 0, x2: 50, y2: 40, ...over,
+})
+
+describe('drawItem', () => {
+  it('draws a pen stroke as a round-capped polyline', () => {
+    const { ctx, calls } = fakeCtx()
+    drawItem(ctx, stroke())
+    expect(calls).toContain('strokeStyle=#112233')
+    expect(calls).toContain('lineWidth=4')
+    expect(calls).toContain('lineCap=round')
+    expect(calls).toContain('moveTo(0,0)')
+    expect(calls).toContain('lineTo(10,10)')
+    expect(calls).toContain('globalCompositeOperation=source-over')
+  })
+
+  it('draws a single point as a dot', () => {
+    const { ctx, calls } = fakeCtx()
+    drawItem(ctx, stroke({ pts: [5, 5] }))
+    expect(calls.some(c => c.startsWith('arc(5,5,2'))).toBe(true)
+    expect(calls).toContain('fill()')
+  })
+
+  it('makes highlighter see-through and the eraser cut out', () => {
+    const hl = fakeCtx()
+    drawItem(hl.ctx, stroke({ tool: 'highlighter' }))
+    expect(hl.calls).toContain('globalAlpha=0.35')
+    const er = fakeCtx()
+    drawItem(er.ctx, stroke({ tool: 'eraser' }))
+    expect(er.calls).toContain('globalCompositeOperation=destination-out')
+  })
+
+  it('draws shapes', () => {
+    const r = fakeCtx()
+    drawItem(r.ctx, shape())
+    expect(r.calls).toContain('strokeRect(0,0,50,40)')
+    const e = fakeCtx()
+    drawItem(e.ctx, shape({ shape: 'ellipse' }))
+    expect(e.calls.some(c => c.startsWith('ellipse(25,20,25,20'))).toBe(true)
+    const a = fakeCtx()
+    drawItem(a.ctx, shape({ shape: 'arrow' }))
+    expect(a.calls.filter(c => c.startsWith('lineTo')).length).toBeGreaterThanOrEqual(3)
+  })
+
+  it('normalizes rectangles drawn up and to the left', () => {
+    const { ctx, calls } = fakeCtx()
+    drawItem(ctx, shape({ x1: 50, y1: 40, x2: 0, y2: 0 }))
+    expect(calls).toContain('strokeRect(0,0,50,40)')
+  })
+
+  it('ignores stickies and text (they are HTML on top of the canvas)', () => {
+    const { ctx, calls } = fakeCtx()
+    drawItem(ctx, { id: 'sticky1', t: 1, u: 1, kind: 'sticky', x: 0, y: 0, color: '#FFE066', rot: 0, text: '' })
+    expect(calls).toEqual([])
+  })
+})
+
+describe('drawItems', () => {
+  it('draws in drawing order and resets the context afterwards', () => {
+    const { ctx, calls } = fakeCtx()
+    const items: Item[] = [stroke({ id: 'second1', t: 5, color: '#000002' }), stroke({ id: 'first01', t: 1, color: '#000001' })]
+    drawItems(ctx, items)
+    expect(calls.indexOf('strokeStyle=#000001')).toBeLessThan(calls.indexOf('strokeStyle=#000002'))
+    expect(calls.at(-1)).toBe('globalCompositeOperation=source-over')
+  })
+})
+
+describe('laser', () => {
+  it('fades over a second', () => {
+    expect(laserAlpha(0)).toBe(1)
+    expect(laserAlpha(500)).toBeGreaterThan(0)
+    expect(laserAlpha(500)).toBeLessThan(1)
+    expect(laserAlpha(1200)).toBe(0)
+  })
+})
+
+describe('arrowHead', () => {
+  it('points back from the tip on both sides', () => {
+    const [l, r] = arrowHead(0, 0, 100, 0, 3)
+    expect(l[0]).toBeLessThan(100)
+    expect(r[0]).toBeLessThan(100)
+    expect(Math.sign(l[1])).toBe(-Math.sign(r[1]))
+  })
+})

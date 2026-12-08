@@ -1,0 +1,247 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { LIMITS, type ServerMessage, type Stroke, type Sticky } from '@grooveboard/shared'
+import { MemoryStore } from '../store/memory'
+import { createRealtime, chunkItems, type Realtime } from './app'
+import type { Sender } from './sender'
+
+const NOW = 1_800_000_000_000
+const BOARD = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
+const OTHER_BOARD = '7f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
+const ORIGIN = 'https://grooveboard.online'
+
+class FakeSender implements Sender {
+  sent = new Map<string, ServerMessage[]>()
+  closed: string[] = []
+  gone = new Set<string>()
+  async send(id: string, msg: ServerMessage) {
+    if (this.gone.has(id)) return 'gone' as const
+    this.sent.set(id, [...(this.sent.get(id) ?? []), msg])
+    return 'ok' as const
+  }
+  async close(id: string) {
+    this.closed.push(id)
+  }
+  to(id: string) {
+    return this.sent.get(id) ?? []
+  }
+  types(id: string) {
+    return this.to(id).map(m => m.type)
+  }
+  clear() {
+    this.sent.clear()
+  }
+}
+
+const stroke = (id: string, over: Partial<Stroke> = {}): Stroke => ({
+  kind: 'stroke', id, t: NOW, u: NOW, tool: 'pen', color: '#2A2118', size: 4, pts: [1, 2, 3, 4], ...over,
+})
+const sticky = (id: string, over: Partial<Sticky> = {}): Sticky => ({
+  kind: 'sticky', id, t: NOW, u: NOW, x: 10, y: 10, color: '#FFE066', rot: 0, text: '', ...over,
+})
+
+describe('realtime app', () => {
+  let store: MemoryStore
+  let sender: FakeSender
+  let app: Realtime
+  let now: number
+
+  const connect = (id: string, over: { board?: string; origin?: string; ip?: string } = {}) =>
+    app.onConnect({ connectionId: id, board: BOARD, origin: ORIGIN, ip: '203.0.113.7', ...over })
+  const say = (id: string, msg: unknown) => app.onMessage({ connectionId: id, body: JSON.stringify(msg) })
+  const join = async (id: string, name = 'Happy Panda', board = BOARD) => {
+    expect(await connect(id, { board })).toEqual({ status: 200 })
+    await say(id, { type: 'hello', name, color: '#F25B3A' })
+  }
+
+  beforeEach(() => {
+    store = new MemoryStore()
+    sender = new FakeSender()
+    now = NOW
+    app = createRealtime({
+      store, sender, now: () => now, log: () => {},
+      config: { disabled: false, allowedOrigins: [ORIGIN], ipSalt: 'salt' },
+    })
+  })
+
+  describe('connecting', () => {
+    it('accepts a connection to a board id', async () => {
+      expect(await connect('a')).toEqual({ status: 200 })
+    })
+
+    it('refuses a board id that is not a UUID', async () => {
+      expect(await connect('a', { board: '42' })).toEqual({ status: 400 })
+    })
+
+    it('refuses pages served from other sites', async () => {
+      expect(await connect('a', { origin: 'https://evil.example' })).toEqual({ status: 403 })
+      expect(await connect('b', { origin: undefined })).toEqual({ status: 403 })
+    })
+
+    it('refuses everything while switched off', async () => {
+      app = createRealtime({ store, sender, now: () => now, log: () => {}, config: { disabled: true, allowedOrigins: [], ipSalt: 's' } })
+      expect(await connect('a')).toEqual({ status: 503 })
+    })
+
+    it('caps connections from one IP address', async () => {
+      for (let i = 0; i < LIMITS.maxConnectionsPerIp; i++) {
+        expect(await connect(`c${i}`)).toEqual({ status: 200 })
+      }
+      expect(await connect('one-too-many')).toEqual({ status: 429 })
+      expect(await connect('elsewhere', { ip: '198.51.100.1' })).toEqual({ status: 200 })
+    })
+
+    it('never stores the IP address itself', async () => {
+      await connect('a')
+      expect(JSON.stringify(store.dump())).not.toContain('203.0.113.7')
+    })
+  })
+
+  describe('joining', () => {
+    it('welcomes with who is here and the board settings, then sends the board', async () => {
+      await join('a')
+      await say('a', { type: 'add', page: 0, items: [stroke('s00001')] })
+      await say('a', { type: 'meta', meta: { title: 'Math' } })
+
+      await join('b', 'Brave Otter')
+      const [welcome, state] = sender.to('b')
+      expect(welcome).toEqual({
+        type: 'welcome', you: 'b',
+        peers: [{ id: 'a', name: 'Happy Panda', color: '#F25B3A' }],
+        meta: { title: 'Math', pages: 1, background: 'blank' },
+      })
+      expect(state).toEqual({ type: 'state', items: [{ page: 0, item: stroke('s00001') }], done: true })
+    })
+
+    it('tells the others who joined, and who left', async () => {
+      await join('a')
+      await join('b', 'Brave Otter')
+      expect(sender.to('a')).toContainEqual({ type: 'join', peer: { id: 'b', name: 'Brave Otter', color: '#F25B3A' } })
+      await app.onDisconnect({ connectionId: 'b' })
+      expect(sender.to('a')).toContainEqual({ type: 'leave', id: 'b' })
+    })
+
+    it('sends an empty board as one empty, finished state message', async () => {
+      await join('a')
+      expect(sender.to('a')[1]).toEqual({ type: 'state', items: [], done: true })
+    })
+
+    it('turns people away when the board is crowded', async () => {
+      for (let i = 0; i < LIMITS.maxPeersPerBoard; i++) await join(`p${i}`)
+      sender.clear()
+      await join('late')
+      expect(sender.to('late')).toEqual([expect.objectContaining({ type: 'error', code: 'room-full' })])
+      expect(sender.closed).toContain('late')
+    })
+  })
+
+  describe('changes', () => {
+    beforeEach(async () => {
+      await join('a')
+      await join('b', 'Brave Otter')
+      await join('elsewhere', 'Calm Owl', OTHER_BOARD)
+      sender.clear()
+    })
+
+    it('stores an add and passes it to everyone else on the board', async () => {
+      await say('a', { type: 'add', page: 0, items: [stroke('s00001')] })
+      expect(sender.to('b')).toEqual([{ type: 'add', page: 0, items: [stroke('s00001')] }])
+      expect(sender.to('a')).toEqual([])
+      expect(sender.to('elsewhere')).toEqual([])
+      expect(await store.loadItems(BOARD)).toEqual([{ page: 0, item: stroke('s00001') }])
+    })
+
+    it('passes on updates only when they won', async () => {
+      await say('a', { type: 'add', page: 0, items: [sticky('n00001')] })
+      sender.clear()
+      await say('a', { type: 'update', page: 0, item: sticky('n00001', { u: NOW + 2, text: 'new' }) })
+      await say('b', { type: 'update', page: 0, item: sticky('n00001', { u: NOW + 1, text: 'stale' }) })
+      expect(sender.to('b')).toEqual([{ type: 'update', page: 0, item: sticky('n00001', { u: NOW + 2, text: 'new' }) }])
+      expect(sender.to('a')).toEqual([])
+    })
+
+    it('passes on deletes, naming only what was really deleted', async () => {
+      await say('a', { type: 'add', page: 0, items: [stroke('s00001'), stroke('s00002')] })
+      sender.clear()
+      await say('a', { type: 'del', page: 0, ids: ['s00001', 'nothere'] })
+      expect(sender.to('b')).toEqual([{ type: 'del', page: 0, ids: ['s00001'] }])
+    })
+
+    it('answers a clear with the deleted ids, to everyone including the one who cleared', async () => {
+      await say('a', { type: 'add', page: 1, items: [stroke('s00001'), sticky('n00001')] })
+      await say('a', { type: 'add', page: 2, items: [stroke('s00002')] })
+      sender.clear()
+      await say('b', { type: 'clear', page: 1 })
+      for (const who of ['a', 'b']) {
+        const dels = sender.to(who)
+        expect(dels).toHaveLength(1)
+        expect(dels[0]).toMatchObject({ type: 'del', page: 1 })
+        expect((dels[0] as { ids: string[] }).ids.sort()).toEqual(['n00001', 's00001'])
+      }
+      expect((await store.loadItems(BOARD)).map(i => i.item.id)).toEqual(['s00002'])
+    })
+
+    it('passes on settings, cursors and live ink without storing the last two', async () => {
+      await say('a', { type: 'meta', meta: { pages: 2 } })
+      await say('a', { type: 'cursor', page: 0, x: 5, y: 6 })
+      await say('a', { type: 'cursor', page: null })
+      const ink = { id: 'live01', tool: 'laser', color: '#F25B3A', size: 6, pts: [1, 2] }
+      await say('a', { type: 'live', page: 0, ink })
+      expect(sender.to('b')).toEqual([
+        { type: 'meta', meta: { pages: 2 } },
+        { type: 'cursor', from: 'a', page: 0, x: 5, y: 6 },
+        { type: 'cursor', from: 'a', page: null },
+        { type: 'live', from: 'a', page: 0, ink },
+      ])
+      expect(await store.getMeta(BOARD)).toMatchObject({ pages: 2 })
+    })
+
+    it('refuses adds that would overflow the board, naming the refused items', async () => {
+      store.limits = { maxBoardItems: 1, maxBoardBytes: LIMITS.maxBoardBytes }
+      await say('a', { type: 'add', page: 0, items: [stroke('s00001')] })
+      await say('a', { type: 'add', page: 0, items: [stroke('s00002')] })
+      expect(sender.to('a')).toEqual([expect.objectContaining({ type: 'error', code: 'board-full', page: 0, ids: ['s00002'] })])
+      expect(sender.to('b')).toEqual([{ type: 'add', page: 0, items: [stroke('s00001')] }])
+    })
+
+    it('answers an invalid message with an error and changes nothing', async () => {
+      await say('a', { type: 'add', page: 0, items: [{ kind: 'stroke', id: 'x' }] })
+      expect(sender.to('a')).toEqual([expect.objectContaining({ type: 'error', code: 'invalid' })])
+      expect(sender.to('b')).toEqual([])
+    })
+
+    it('drops messages over the rate limit, and lets them through again in the next window', async () => {
+      now += LIMITS.rateWindowSeconds * 1000 // a fresh window: hello used one message of this one
+      for (let i = 0; i < LIMITS.maxMessagesPerWindow + 10; i++) await say('a', { type: 'cursor', page: 0, x: i, y: 0 })
+      expect(sender.to('b')).toHaveLength(LIMITS.maxMessagesPerWindow)
+      now += LIMITS.rateWindowSeconds * 1000
+      await say('a', { type: 'cursor', page: 0, x: 0, y: 0 })
+      expect(sender.to('b')).toHaveLength(LIMITS.maxMessagesPerWindow + 1)
+    })
+
+    it('forgets connections that have gone away while broadcasting', async () => {
+      sender.gone.add('b')
+      await say('a', { type: 'cursor', page: 0, x: 1, y: 1 })
+      expect((await store.listConnections(BOARD, now)).map(c => c.id)).toEqual(['a'])
+    })
+
+    it('tells an unknown connection it has not joined', async () => {
+      await say('stranger', { type: 'ping' })
+      expect(sender.to('stranger')).toEqual([expect.objectContaining({ type: 'error', code: 'not-joined' })])
+    })
+  })
+})
+
+describe('chunkItems', () => {
+  it('splits a board into messages that fit under API Gateway’s limit', () => {
+    const big = (id: string) => ({ page: 0, item: stroke(id, { pts: Array(4000).fill(123.4) }) })
+    const items = Array.from({ length: 30 }, (_, i) => big(`s${String(i).padStart(5, '0')}`))
+    const chunks = chunkItems(items, 100_000)
+    expect(chunks.length).toBeGreaterThan(1)
+    expect(chunks.flat()).toEqual(items)
+    for (const c of chunks) expect(JSON.stringify(c).length).toBeLessThanOrEqual(100_000)
+  })
+
+  it('returns one empty chunk for an empty board', () => {
+    expect(chunkItems([], 100_000)).toEqual([[]])
+  })
+})
