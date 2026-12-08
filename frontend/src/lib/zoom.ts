@@ -63,3 +63,21 @@ export function pinchZoom(startScale: number, startDist: number, dist: number, f
 export function anchorScroll(scroll: number, pageEdge: number, pagePt: number, scale: number, client: number): number {
   return scroll + pageEdge + pagePt * scale - client
 }
+
+/** How much of the board may be margin when a zoomed-in page is panned to an edge. */
+export const PAN_MARGIN = 0.5
+
+/** The space around the page: at fit, just room for the floating controls; zoomed in,
+ * enough that the page can be panned until half the board (`width`×`height`) is
+ * margin, so its edges don't feel pinned to the screen's. */
+export function panPadding(insets: Insets, width: number, height: number, zoomed: boolean): Insets {
+  if (!zoomed) return insets
+  const x = width * PAN_MARGIN
+  const y = height * PAN_MARGIN
+  return {
+    left: Math.max(insets.left, x),
+    right: Math.max(insets.right, x),
+    top: Math.max(insets.top, y),
+    bottom: Math.max(insets.bottom, y),
+  }
+}
