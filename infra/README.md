@@ -52,8 +52,19 @@ Nothing runs while nobody uses it: the bill follows use (see "What it costs").
    exists": delete that record first.
 
    ```sh
-   aws route53 list-resource-record-sets --hosted-zone-id \
-     $(aws route53 list-hosted-zones-by-name --dns-name grooveboard.online --query 'HostedZones[0].Id' --output text)
+   Z=$(aws route53 list-hosted-zones-by-name --dns-name grooveboard.online \
+     --query "HostedZones[?Name=='grooveboard.online.'] | [0].Id" --output text)
+   echo "$Z"   # "None": there is no hosted zone for the domain yet (see below)
+   aws route53 list-resource-record-sets --no-cli-pager --hosted-zone-id "$Z" --output table
+   ```
+
+   If there is no hosted zone, make one, then give the domain's registrar its four name
+   servers (Route 53 → Registered domains → the domain → Edit name servers, if Route 53 is
+   the registrar). Copy any records the domain still needs (email, for example) into it first.
+
+   ```sh
+   aws route53 create-hosted-zone --name grooveboard.online --caller-reference "grooveboard-$(date +%s)" \
+     --query DelegationSet.NameServers --output text
    ```
 
 4. **Merge to `main`** (or Actions → Deploy → Run workflow). The first deploy takes 15–30

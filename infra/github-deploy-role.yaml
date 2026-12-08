@@ -13,16 +13,17 @@ Parameters:
     Description: The GitHub repository (owner/name) allowed to deploy.
   OwnerId:
     Type: String
-    Default: '6635570'
+    Default: ''
     Description: >-
-      GitHub's number for the repository's owner. GitHub names a repository by its owner's
-      and its own numbers in the token ("repo:jessepye@6635570/grooveboard@995801314:ref:..."),
-      so a repository deleted and made again under the same name can't deploy. Both numbers
-      are public: https://api.github.com/repos/<owner>/<name> ("id", and the owner's "id").
-      Leave both empty for tokens that name it the old way ("repo:jessepye/grooveboard:ref:...").
+      Empty by default: GitHub's tokens for this repository name it by name
+      ("repo:jessepye/grooveboard:ref:..."). If the repository is set to put numbers in
+      them ("repo:jessepye@6635570/grooveboard@995801314:ref:..."), which stops a
+      repository deleted and made again under the same name from deploying, give the
+      owner's number here and the repository's below. Both are public:
+      https://api.github.com/repos/<owner>/<name> ("id", and the owner's "id").
   RepositoryId:
     Type: String
-    Default: '995801314'
+    Default: ''
     Description: GitHub's number for the repository (see OwnerId).
   Branch:
     Type: String
