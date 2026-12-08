@@ -65,7 +65,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   const pages = Math.max(1, board.meta.pages)
   const page = Math.min(pageWanted, pages - 1)
   const zoom = useZoom(wrapRef, prefs.toolbar)
-  const { scale, insets } = zoom
+  const { scale, padding } = zoom
 
   useEffect(() => {
     try {
@@ -147,7 +147,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
       >
         <div
           className="gb-canvas-mat"
-          style={{ paddingLeft: insets.left, paddingTop: insets.top, paddingRight: insets.right, paddingBottom: insets.bottom }}
+          style={{ paddingLeft: padding.left, paddingTop: padding.top, paddingRight: padding.right, paddingBottom: padding.bottom }}
         >
           <PageSurface
             session={session}

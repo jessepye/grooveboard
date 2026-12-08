@@ -1,12 +1,13 @@
 // The board's zoom: fits the page in the space the floating toolbar and bars leave
 // free, zooms from there up to 200% with the slider, a pinch, or Ctrl+wheel (a
-// trackpad pinch), and pans with two fingers, or one finger off the page.
+// trackpad pinch), and pans with two fingers, or one finger off the page. Zoomed in, the
+// page can be panned until a quarter of the board is margin.
 //
 // The same spot on the page stays under the fingers (or the pointer) while zooming.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ToolbarPosition } from '../lib/prefs'
-import { anchorScroll, clampZoom, fitScale, floatingInsets, pinchZoom, type Insets } from '../lib/zoom'
+import { anchorScroll, clampZoom, fitScale, floatingInsets, panPadding, pinchZoom, type Insets } from '../lib/zoom'
 
 const GAP = 12
 const SNAP = 0.005
@@ -18,8 +19,11 @@ export interface ZoomState {
   fit: number
   /** Whether the page is at fit (and stays fitted as the window changes). */
   fitted: boolean
-  /** Room for the floating controls around the page, as padding. */
+  /** How much of each edge the floating controls cover. */
   insets: Insets
+  /** The space around the page: room for the controls, and once zoomed in, room to
+   * pan the page until a quarter of the board is margin. */
+  padding: Insets
   /** Zooms to `scale`, keeping the middle of the board (or `at`, on screen) in place. */
   zoomTo(scale: number, at?: Point): void
   toFit(): void
@@ -31,6 +35,7 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
   const [zoom, setZoom] = useState<number | null>(null)
   const [fit, setFit] = useState(1)
   const [insets, setInsets] = useState<Insets>({ left: GAP, top: GAP, right: GAP, bottom: GAP })
+  const [size, setSize] = useState({ width: 0, height: 0 })
   const scale = zoom === null ? fit : clampZoom(zoom, fit)
 
   // What's on screen, for the event handlers (kept current before the effects below).
@@ -57,6 +62,7 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
         gap: GAP,
       })
       setInsets(prev => (sameInsets(prev, next) ? prev : next))
+      setSize(prev => (prev.width === r.width && prev.height === r.height ? prev : { width: r.width, height: r.height }))
       setFit(fitScale(r.width, r.height, next))
     }
     compute()
@@ -196,5 +202,8 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
     }
   }, [wrapRef, pageAt, viewTo])
 
-  return { scale, fit, fitted: zoom === null || scale - fit < SNAP, insets, zoomTo, toFit }
+  const fitted = zoom === null || scale - fit < SNAP
+  const padding = useMemo(() => panPadding(insets, size.width, size.height, !fitted), [insets, size, fitted])
+
+  return { scale, fit, fitted, insets, padding, zoomTo, toFit }
 }
