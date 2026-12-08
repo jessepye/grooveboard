@@ -208,7 +208,7 @@ function ColorPopover({ tool, settings, onChange, onDone }: PopoverProps & { too
         />
         <output>{size}</output>
       </label>
-      {tool === 'pen' && <p className="gb-popover-tip">Tip: draw a rough line, circle or box, then hold the pen still for a moment to make it neat.</p>}
+      {tool === 'pen' && settings.snapShapes && <p className="gb-popover-tip">Tip: draw a rough line, circle or box, then hold the pen still for a moment to make it neat.</p>}
     </div>
   )
 }

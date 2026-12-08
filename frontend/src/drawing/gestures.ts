@@ -26,6 +26,9 @@ export interface ToolSettings {
   shape: ShapeKind
   /** New rectangles and circles are filled in. */
   shapeFill: boolean
+  /** A pen stroke held still at the end snaps to a line, circle or box. Off unless
+   * turned on in Settings (it comes from Prefs, not the toolbar). */
+  snapShapes: boolean
   stamp: StampKind
   colors: Record<ColorTool, string>
   /** The color of new sticky notes. */
@@ -38,6 +41,7 @@ export const DEFAULT_SETTINGS: ToolSettings = {
   eraserMode: 'pixel',
   shape: 'rect',
   shapeFill: false,
+  snapShapes: false,
   stamp: 'star',
   colors: { pen: '#2A2118', highlighter: '#F8E16C', shape: '#2A2118', text: '#2A2118', stamp: '#FFB23F' },
   stickyColor: '#FFE066',
@@ -110,7 +114,7 @@ export function startGesture(target: GestureTarget, s: ToolSettings, x: number, 
   switch (s.tool) {
     case 'pen':
     case 'highlighter':
-      return inkGesture(target, s.tool, s.colors[s.tool], s.tool === 'highlighter' ? s.sizes.highlighter * 4 : s.sizes.pen, x, y, now)
+      return inkGesture(target, s.tool, s.colors[s.tool], s.tool === 'highlighter' ? s.sizes.highlighter * 4 : s.sizes.pen, x, y, now, s.snapShapes)
     case 'eraser':
       return s.eraserMode === 'pixel'
         ? pixelEraser(target, s.sizes.eraser * 3, x, y)
@@ -128,9 +132,10 @@ export function startGesture(target: GestureTarget, s: ToolSettings, x: number, 
   }
 }
 
-/** Pen and highlighter. Holding the pen still at the end of a stroke that is roughly a
- * line, circle or box snaps it to that shape (recognize.ts); moving on goes back to ink. */
-function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, size: number, x: number, y: number, now: number): Gesture {
+/** Pen and highlighter. With `snap` on, holding the pen still at the end of a stroke that
+ * is roughly a line, circle or box snaps it to that shape (recognize.ts); moving on goes
+ * back to ink. */
+function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, size: number, x: number, y: number, now: number, snap: boolean): Gesture {
   const group = newItemId()
   let id = newItemId()
   let pts: number[] = []
@@ -181,7 +186,7 @@ function inkGesture(target: GestureTarget, tool: Stroke['tool'], color: string, 
       return { id, tool, color, size, pts: chunk }
     },
   }
-  if (tool === 'pen') {
+  if (tool === 'pen' && snap) {
     g.hold = t => {
       if (g.preview !== ink || split || t - still.at < HOLD_MS) return false
       const shape = recognizeShape(pts)

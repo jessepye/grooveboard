@@ -15,6 +15,8 @@ export interface Prefs {
   theme: Theme
   toolbar: ToolbarPosition
   showCursors: boolean
+  /** Pen strokes held still at the end snap to neat shapes. Off unless turned on. */
+  snapShapes: boolean
 }
 
 export interface RecentBoard {
@@ -55,6 +57,7 @@ export function loadPrefs(): Prefs {
     theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : 'sunny',
     toolbar: TOOLBAR_POSITIONS.includes(raw.toolbar as ToolbarPosition) ? (raw.toolbar as ToolbarPosition) : 'left',
     showCursors: raw.showCursors !== false,
+    snapShapes: raw.snapShapes === true,
   }
   write(PREFS_KEY, prefs)
   return prefs

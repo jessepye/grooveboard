@@ -23,7 +23,7 @@ export function HelpModal({ onClose }: HelpModalProps) {
         <section>
           <h3>Drawing tips</h3>
           <ul>
-            <li><b>Neat shapes with the pen:</b> draw a rough line, circle or box and hold the pen still at the end. It snaps into a clean shape.</li>
+            <li><b>Neat shapes with the pen:</b> turn on <b>Snap pen drawings to shapes</b> in Settings. Then draw a rough line, circle or box and hold the pen still at the end: it snaps into a clean shape.</li>
             <li>Tap the <b>shape</b> tool again to pick a shape and turn on <b>Fill</b> for solid rectangles and circles. Hold <kbd>Shift</kbd> for squares, circles and straight 45° lines.</li>
             <li>Tap a tool again to change its color and size.</li>
           </ul>

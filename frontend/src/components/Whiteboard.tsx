@@ -58,7 +58,9 @@ const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
 
 export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenBoard, onNewBoard }: WhiteboardProps) {
-  const [settings, setSettings] = useState(loadToolSettings)
+  const [toolSettings, setSettings] = useState(loadToolSettings)
+  // Shape snapping is a setting of yours (Settings), not of the toolbar.
+  const settings = { ...toolSettings, snapShapes: prefs.snapShapes }
   const [pageWanted, setPage] = useState(0)
   const [selection, setSelection] = useState<string[]>([])
   const [following, setFollowing] = useState<string | null>(null)
@@ -72,11 +74,11 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings))
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(toolSettings))
     } catch {
       // ignore
     }
-  }, [settings])
+  }, [toolSettings])
 
   // Remember this board in the drawer, with its current title.
   useEffect(() => {

@@ -10,7 +10,7 @@ import type { Prefs } from '../lib/prefs'
 import { useSessionSnapshot } from '../realtime/useBoardSession'
 
 const BOARD = '6f1c2a4e-8b3d-4c5e-9f70-112233445566'
-const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbar: 'left', showCursors: true }
+const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbar: 'left', showCursors: true, snapShapes: false }
 
 function Harness({ session }: { session: BoardSession }) {
   const snapshot = useSessionSnapshot(session)
@@ -27,7 +27,10 @@ beforeEach(() => {
   session.start()
   socket = FakeSocket.last!
 })
-afterEach(() => session.stop())
+afterEach(() => {
+  vi.useRealTimers()
+  session.stop()
+})
 
 const sentOfType = (type: string) => socket.messages().filter(m => m.type === type)
 
@@ -257,6 +260,28 @@ describe('Whiteboard', () => {
     fireEvent.pointerMove(page, { clientX: 290, clientY: 300, button: 1, pointerType: 'mouse', pointerId: 1 })
     fireEvent.pointerUp(page, { clientX: 290, clientY: 300, button: 1, pointerType: 'mouse', pointerId: 1 })
     expect(wrap.scrollLeft).toBe(10)
+  })
+
+  it('snaps pen strokes to shapes only once that is turned on in settings', async () => {
+    // The page checks for a held pen on an interval: fake it (and the clock) from the start.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const page = screen.getByTestId('page')
+    const drawCircle = async () => {
+      const pts = Array.from({ length: 41 }, (_, i) => [300 + 100 * Math.cos((i / 40) * Math.PI * 2), 300 + 100 * Math.sin((i / 40) * Math.PI * 2)])
+      fireEvent.pointerDown(page, { clientX: pts[0][0], clientY: pts[0][1], button: 0, pointerType: 'mouse', pointerId: 1 })
+      for (const [x, y] of pts.slice(1)) fireEvent.pointerMove(page, { clientX: x, clientY: y, button: 0, pointerType: 'mouse', pointerId: 1 })
+      act(() => vi.advanceTimersByTime(1500)) // held still
+      fireEvent.pointerUp(page, { clientX: pts[40][0], clientY: pts[40][1], button: 0, pointerType: 'mouse', pointerId: 1 })
+      return (sentOfType('add').at(-1) as unknown as { items: { kind: string }[] }).items[0].kind
+    }
+    expect(await drawCircle()).toBe('stroke')
+    await userEvent.click(screen.getByRole('button', { name: /settings/i }))
+    await userEvent.click(screen.getByRole('checkbox', { name: /snap.*shapes/i }))
+    await userEvent.click(screen.getByRole('button', { name: /done/i }))
+    expect(await drawCircle()).toBe('shape')
+    vi.useRealTimers()
   })
 
   it('explains how things work in the help', async () => {

@@ -75,7 +75,7 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 
 - Move tool works on groups (Dec 2026): drag a box to select, Shift+click to add or remove, drag to move, corners to resize, a handle to turn (rectangles, circles and stamps turned at an angle become fills; sticky notes and text stay upright). Ctrl+A selects the page. `update` now carries several items, so a group change is one message
 - Filled rectangles and circles (Dec 2026): Outline / Filled in the shape options; filled shapes are hit, selected and erased across their inside
-- Shape recognition (Dec 2026): a rough line, circle or box drawn with the pen and held still for a moment snaps to a clean shape
+- Shape recognition (Dec 2026): with "Snap pen drawings to shapes" turned on in Settings (off by default), a rough line, circle or box drawn with the pen and held still for a moment snaps to a clean shape. Settings got a gear icon
 - Follow mode (Dec 2026): tap the faces in the top bar to see who's here and on which page, and follow someone; the service keeps each connection's page for newcomers
 - Panning with a mouse (Dec 2026): Space+drag, middle-button drag, or dragging the grey mat; a help panel (`?`) explains moving around, the hidden tricks and the shortcuts
 

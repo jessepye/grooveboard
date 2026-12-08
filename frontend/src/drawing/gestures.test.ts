@@ -421,7 +421,7 @@ describe('pen shape snapping', () => {
   const circlePts = Array.from({ length: 61 }, (_, i) => [300 + 100 * Math.cos((i / 60) * Math.PI * 2), 300 + 100 * Math.sin((i / 60) * Math.PI * 2)])
 
   it('turns a rough circle into a circle when the pen is held still at the end', () => {
-    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    const g = startGesture(target, settings({ tool: 'pen', snapShapes: true }), circlePts[0][0], circlePts[0][1], 0)!
     circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
     expect(g.hold!(700)).toBe(false) // not held long enough yet
     expect(g.hold!(610 + HOLD_MS)).toBe(true)
@@ -433,7 +433,7 @@ describe('pen shape snapping', () => {
   })
 
   it('uses the stroke’s id for the shape, so it replaces the ink others saw being drawn', () => {
-    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    const g = startGesture(target, settings({ tool: 'pen', snapShapes: true }), circlePts[0][0], circlePts[0][1], 0)!
     circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
     const live = g.takeLive()!
     g.hold!(5000)
@@ -442,7 +442,7 @@ describe('pen shape snapping', () => {
   })
 
   it('goes back to ink if the pen moves on after snapping', () => {
-    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    const g = startGesture(target, settings({ tool: 'pen', snapShapes: true }), circlePts[0][0], circlePts[0][1], 0)!
     circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
     g.hold!(5000)
     g.move(500, 500, 5100)
@@ -451,8 +451,17 @@ describe('pen shape snapping', () => {
     expect(target.adds[0].items[0].kind).toBe('stroke')
   })
 
+  it('never snaps when snapping is off (the default)', () => {
+    expect(DEFAULT_SETTINGS.snapShapes).toBe(false)
+    const g = startGesture(target, settings({ tool: 'pen' }), circlePts[0][0], circlePts[0][1], 0)!
+    circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
+    expect(g.hold?.(5000) ?? false).toBe(false)
+    g.end(5001)
+    expect(target.adds[0].items[0].kind).toBe('stroke')
+  })
+
   it('keeps a scribble as it was drawn', () => {
-    const g = startGesture(target, settings({ tool: 'pen' }), 100, 100, 0)!
+    const g = startGesture(target, settings({ tool: 'pen', snapShapes: true }), 100, 100, 0)!
     ;[[200, 300], [300, 100], [400, 300]].forEach(([x, y], i) => g.move(x, y, i))
     expect(g.hold!(5000)).toBe(false)
     g.end(5001)
@@ -460,7 +469,7 @@ describe('pen shape snapping', () => {
   })
 
   it('never snaps the highlighter', () => {
-    const g = startGesture(target, settings({ tool: 'highlighter' }), circlePts[0][0], circlePts[0][1], 0)!
+    const g = startGesture(target, settings({ tool: 'highlighter', snapShapes: true }), circlePts[0][0], circlePts[0][1], 0)!
     circlePts.slice(1).forEach(([x, y], i) => g.move(x, y, i * 10))
     expect(g.hold?.(5000) ?? false).toBe(false)
   })

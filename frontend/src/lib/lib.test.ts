@@ -35,8 +35,9 @@ describe('prefs', () => {
   })
 
   it('saves settings', () => {
-    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbar: 'bottom' })
-    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbar: 'bottom' })
+    expect(loadPrefs().snapShapes).toBe(false) // off until turned on
+    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbar: 'bottom', snapShapes: true })
+    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbar: 'bottom', snapShapes: true })
   })
 
   it('survives garbage in storage', () => {
