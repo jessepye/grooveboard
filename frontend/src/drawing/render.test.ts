@@ -93,7 +93,7 @@ describe('drawItem', () => {
 
   it('draws stamps as solid filled outlines', () => {
     const { ctx, calls } = fakeCtx()
-    const stamp: Stamp = { id: 'stamp01', t: 3, u: 3, kind: 'stamp', stamp: 'star', color: '#FFB23F', size: 40, rot: 0, x: 100, y: 100 }
+    const stamp: Stamp = { id: 'stamp01', t: 3, u: 3, kind: 'stamp', stamp: 'star', color: '#FFB23F', size: 40, x: 100, y: 100 }
     drawItem(ctx, stamp)
     expect(calls).toContain('fillStyle=#FFB23F')
     expect(calls).toContain('globalAlpha=1')

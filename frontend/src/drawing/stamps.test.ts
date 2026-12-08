@@ -3,7 +3,7 @@ import { STAMP_KINDS, type Stamp } from '@grooveboard/shared'
 import { stampRings, stampShape, stampSvgPath } from './stamps'
 
 const stamp = (over: Partial<Stamp> = {}): Stamp => ({
-  kind: 'stamp', id: 'stamp0000001', t: 1, u: 1, stamp: 'star', color: '#FFB23F', size: 40, rot: 0, x: 100, y: 200, ...over,
+  kind: 'stamp', id: 'stamp0000001', t: 1, u: 1, stamp: 'star', color: '#FFB23F', size: 40, x: 100, y: 200, ...over,
 })
 
 const bounds = (rings: number[][]) => {
@@ -46,18 +46,8 @@ describe('stampRings', () => {
     expect(b.x2 - b.x1).toBeLessThanOrEqual(40)
   })
 
-  it('turns the stamp by `rot` degrees, clockwise on screen', () => {
-    // An arrow turned 90° points down: taller than wide, tip below the middle.
-    const rings = stampRings(stamp({ stamp: 'arrow', rot: 90 }))
-    const b = bounds(rings)
-    expect(b.y2 - b.y1).toBeGreaterThan(b.x2 - b.x1)
-    const flat = rings.flat()
-    const tipY = Math.max(...flat.filter((_, i) => i % 2 === 1))
-    expect(tipY).toBeGreaterThan(210)
-  })
-
   it('rounds to tenths, like everything else on the page', () => {
-    for (const v of stampRings(stamp({ rot: 33 })).flat()) expect(Math.round(v * 10) / 10).toBe(v)
+    for (const v of stampRings(stamp({ x: 100.03, y: 200.07, size: 33 })).flat()) expect(Math.round(v * 10) / 10).toBe(v)
   })
 })
 

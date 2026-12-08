@@ -23,7 +23,7 @@ export function drawItem(ctx: CanvasRenderingContext2D, item: Item) {
   else if (item.kind === 'stamp') drawStamp(ctx, item)
 }
 
-export function drawStamp(ctx: CanvasRenderingContext2D, s: Pick<Stamp, 'stamp' | 'color' | 'x' | 'y' | 'size' | 'rot'>) {
+export function drawStamp(ctx: CanvasRenderingContext2D, s: Pick<Stamp, 'stamp' | 'color' | 'x' | 'y' | 'size'>) {
   drawFill(ctx, { tool: 'pen', color: s.color, rings: stampRings(s) })
 }
 

@@ -93,7 +93,7 @@ describe('cutItem', () => {
   })
 
   it('cuts stamps, solid like a pen', () => {
-    const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, rot: 0, x: 200, y: 200 }
+    const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, x: 200, y: 200 }
     // A rub straight down the middle splits the dot in two.
     const pieces = cut(stamp, [200, 150, 200, 250], 10)!
     expect(pieces).toHaveLength(2)
@@ -156,7 +156,7 @@ describe('fills elsewhere', () => {
 })
 
 describe('stamps elsewhere', () => {
-  const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, rot: 0, x: 200, y: 200 }
+  const stamp: Stamp = { kind: 'stamp', id: 'stamp0000001', t: 8, u: 8, stamp: 'dot', color: '#F25B3A', size: 60, x: 200, y: 200 }
 
   it('are hit anywhere on their ink', () => {
     expect(hitItem(stamp, 200, 200, 2)).toBe(true)

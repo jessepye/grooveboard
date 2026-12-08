@@ -94,10 +94,8 @@ export interface Stamp extends ItemBase {
   /** Its middle. */
   x: number
   y: number
-  /** Width of the box it fits in, in logical px. */
+  /** Width of the box it fits in, in logical px. Always upright (an arrow points right). */
   size: number
-  /** Turn in degrees, clockwise on screen; 0 is upright (an arrow points right). */
-  rot: number
 }
 
 export type Item = Stroke | Shape | Fill | Sticky | TextBox | Stamp

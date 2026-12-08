@@ -54,7 +54,7 @@ export type Preview =
   | { kind: 'ink'; tool: Stroke['tool'] | 'eraser'; color: string; size: number; pts: number[] }
   | { kind: 'shape'; shape: ShapeKind; color: string; size: number; x1: number; y1: number; x2: number; y2: number }
   | { kind: 'laser'; pts: number[]; times: number[] }
-  | { kind: 'stamp'; stamp: StampKind; color: string; size: number; x: number; y: number; rot: number }
+  | { kind: 'stamp'; stamp: StampKind; color: string; size: number; x: number; y: number }
 
 export interface Gesture {
   kind: 'ink' | 'erase-pixel' | 'erase-stroke' | 'shape' | 'stamp' | 'laser' | 'move'
@@ -71,8 +71,6 @@ export interface Gesture {
 
 const MIN_POINT_DISTANCE = 1.5
 const MOVE_HIT_RADIUS = 8
-/** How far the pointer must go before a stamp turns to follow it. */
-const STAMP_TURN_DISTANCE = 12
 
 export function startGesture(target: GestureTarget, s: ToolSettings, x: number, y: number, now: number): Gesture | null {
   switch (s.tool) {
@@ -236,26 +234,17 @@ function shapeGesture(target: GestureTarget, shape: ShapeKind, color: string, si
   }
 }
 
-/** A tap puts the stamp down upright; pressing and dragging turns it to face the
- * pointer (an arrow points where you drag), in 45° steps with shift held. */
+/** Puts the stamp down where the pointer was pressed. */
 function stampGesture(target: GestureTarget, stamp: StampKind, color: string, size: number, x: number, y: number): Gesture {
-  const preview = { kind: 'stamp' as const, stamp, color, size, x: roundCoord(x), y: roundCoord(y), rot: 0 }
+  const preview = { kind: 'stamp' as const, stamp, color, size, x: roundCoord(x), y: roundCoord(y) }
   return {
     kind: 'stamp',
     preview,
     selected: null,
-    move(mx, my, _now, shift) {
-      const dx = mx - preview.x
-      const dy = my - preview.y
-      if (Math.hypot(dx, dy) < STAMP_TURN_DISTANCE) return
-      const step = shift ? 45 : 1
-      const deg = Math.round((Math.atan2(dy, dx) * 180) / Math.PI / step) * step
-      preview.rot = deg === -180 ? 180 : deg + 0
-    },
+    move() {},
     end() {
       const t = target.nextTime()
-      const { x: px, y: py, rot } = preview
-      target.add(target.page, [{ id: newItemId(), t, u: t, kind: 'stamp', stamp, color, size, x: px, y: py, rot }])
+      target.add(target.page, [{ id: newItemId(), t, u: t, kind: 'stamp', stamp, color, size, x: preview.x, y: preview.y }])
     },
     cancel() {},
     takeLive: () => null,

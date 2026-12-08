@@ -158,7 +158,6 @@ export function parseItem(v: unknown, now: number): Item {
         stamp: oneOf(o.stamp, 'stamp', STAMP_KINDS),
         color: color(o.color),
         size: num(o.size, 'size', LIMITS.minStampSize, LIMITS.maxStampSize),
-        rot: num(o.rot, 'rot', -180, 180),
         x: cx(o.x), y: cy(o.y),
       }
     case 'sticky':

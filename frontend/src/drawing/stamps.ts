@@ -1,6 +1,6 @@
 // Stamps: ready-made marks put down with one tap. Each kind is an outline (closed
 // rings, filled even-odd) in a unit box around (0, 0); a stamp on the page is that
-// outline scaled to its size, turned and moved to its middle. Because a stamp is an
+// outline scaled to its size and moved to its middle. Because a stamp is an
 // outline, it is drawn, hit, erased and cut exactly like a fill.
 
 import type { Stamp, StampKind } from '@grooveboard/shared'
@@ -95,17 +95,8 @@ export function stampShape(kind: StampKind): number[][] {
 }
 
 /** A stamp's outline on the page. */
-export function stampRings(s: Pick<Stamp, 'stamp' | 'x' | 'y' | 'size' | 'rot'>): number[][] {
-  const a = (s.rot * Math.PI) / 180
-  const cos = Math.cos(a) * s.size
-  const sin = Math.sin(a) * s.size
-  return stampShape(s.stamp).map(r => {
-    const out: number[] = []
-    for (let i = 0; i + 1 < r.length; i += 2) {
-      out.push(roundCoord(s.x + r[i] * cos - r[i + 1] * sin), roundCoord(s.y + r[i] * sin + r[i + 1] * cos))
-    }
-    return out
-  })
+export function stampRings(s: Pick<Stamp, 'stamp' | 'x' | 'y' | 'size'>): number[][] {
+  return stampShape(s.stamp).map(r => r.map((v, i) => roundCoord((i % 2 ? s.y : s.x) + v * s.size)))
 }
 
 /** A stamp kind as an SVG path in a 24 × 24 icon box. */
