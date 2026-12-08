@@ -129,10 +129,6 @@ describe('geometry', () => {
     expect(hitItem(stroke([10, 10]), 12, 12, 2)).toBe(true) // a dot
   })
 
-  it('never hits pixel-eraser rubs (removing one would bring ink back)', () => {
-    expect(hitItem(stroke([0, 0, 100, 0], { tool: 'eraser' }), 50, 0, 8)).toBe(false)
-  })
-
   it('hits a rectangle on its outline, not in its middle', () => {
     expect(hitItem(shape({}), 50, 0, 4)).toBe(true)
     expect(hitItem(shape({}), 100, 25, 4)).toBe(true)

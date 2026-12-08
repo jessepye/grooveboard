@@ -114,12 +114,53 @@ describe('pen and highlighter', () => {
 })
 
 describe('eraser', () => {
-  it('pixel mode adds an eraser stroke', () => {
-    const g = startGesture(target, settings({ tool: 'eraser', eraserMode: 'pixel' }), 0, 0, 0)!
+  it('pixel mode shows the rub while rubbing, then cuts what it covered, as one undo step', () => {
+    target.board = [line('aaaaaa1', [0, 100, 200, 100]), line('bbbbbb1', [0, 300, 200, 300])]
+    const g = startGesture(target, settings({ tool: 'eraser', eraserMode: 'pixel' }), 100, 50, 0)!
     expect(g.kind).toBe('erase-pixel')
-    g.move(20, 20, 1)
+    g.move(100, 150, 1)
+    expect(g.preview).toMatchObject({ kind: 'ink', tool: 'eraser', size: DEFAULT_SETTINGS.sizes.eraser * 3, pts: [100, 50, 100, 150] })
+    expect(g.takeLive()).toBeNull()
+    expect(target.adds).toEqual([])
     g.end(2)
-    expect(target.adds[0].items[0]).toMatchObject({ tool: 'eraser', size: DEFAULT_SETTINGS.sizes.eraser * 3 })
+    // The line it crossed is replaced by its two halves; the other is left alone.
+    expect(target.removes.map(r => r.ids)).toEqual([['aaaaaa1']])
+    expect(target.adds).toHaveLength(1)
+    expect(target.adds[0].items).toHaveLength(2)
+    expect(target.adds[0].items.every(i => i.kind === 'fill' && i.t === 1)).toBe(true)
+    expect(target.adds[0].group).toBe(target.removes[0].group)
+    expect(target.board.map(i => i.id)).toContain('bbbbbb1')
+  })
+
+  it('pixel mode changes nothing when it rubs empty paper', () => {
+    target.board = [line('aaaaaa1', [0, 100, 200, 100])]
+    const g = startGesture(target, settings({ tool: 'eraser', eraserMode: 'pixel' }), 100, 400, 0)!
+    g.end(1)
+    expect(target.adds).toEqual([])
+    expect(target.removes).toEqual([])
+  })
+
+  it('pixel mode leaves ink drawn after the rub began', () => {
+    const g = startGesture(target, settings({ tool: 'eraser', eraserMode: 'pixel' }), 100, 50, 0)!
+    target.board = [line('later01', [0, 100, 200, 100], { t: 10_000, u: 10_000 })]
+    g.move(100, 150, 1)
+    g.end(2)
+    expect(target.removes).toEqual([])
+  })
+
+  it('a rubbed-out gap moves with the ink: moving one half leaves the other where it was', () => {
+    target.board = [line('aaaaaa1', [0, 100, 200, 100])]
+    const rub = startGesture(target, settings({ tool: 'eraser', eraserMode: 'pixel' }), 100, 50, 0)!
+    rub.move(100, 150, 1)
+    rub.end(2)
+    const before = target.board.map(i => itemBounds(i).x).sort((a, b) => a - b)
+    const move = startGesture(target, settings({ tool: 'select' }), 180, 100, 3)!
+    move.move(180, 300, 4)
+    move.end(5)
+    const [left, right] = [...target.board].sort((a, b) => itemBounds(a).x - itemBounds(b).x)
+    expect(itemBounds(left).x).toBeCloseTo(before[0])
+    expect(itemBounds(left).y).toBeLessThan(150)
+    expect(itemBounds(right).y).toBeGreaterThan(250)
   })
 
   it('stroke mode removes whatever it touches, as one undo step', () => {

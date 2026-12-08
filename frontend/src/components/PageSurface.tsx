@@ -99,7 +99,7 @@ export function PageSurface(props: PageSurfaceProps) {
       ctx.clearRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
       let animating = false
       for (const l of Object.values(session.getSnapshot().live)) {
-        if (l.page !== page || l.tool === 'eraser') continue
+        if (l.page !== page) continue
         if (l.tool === 'laser') {
           drawLaser(ctx, l.pts, l.times, now, l.color, l.size)
           animating ||= now - l.at < LASER_FADE_MS
@@ -296,7 +296,7 @@ export function PageSurface(props: PageSurfaceProps) {
         <canvas ref={baseRef} style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT }} aria-hidden="true" />
         <canvas ref={overlayRef} className="gb-overlay" style={{ width: PAGE_WIDTH, height: PAGE_HEIGHT }} aria-hidden="true" />
 
-        {selectedItem && (selectedItem.kind === 'stroke' || selectedItem.kind === 'shape') && (
+        {selectedItem && (selectedItem.kind === 'stroke' || selectedItem.kind === 'shape' || selectedItem.kind === 'fill') && (
           <SelectionBox item={selectedItem} onDelete={() => {
             session.remove(page, [selectedItem.id])
             onSelect(null)

@@ -6,20 +6,18 @@
 // the wire and in DynamoDB, and it is what the canvas wants anyway.
 //
 // Every item carries two times from a hybrid logical clock (clock.ts):
-//   t  when it was made: fixes the drawing order, the same on every screen, so a
-//      pixel-eraser rub always cuts the ink drawn before it and never the ink after
+//   t  when it was made: fixes the drawing order, the same on every screen
 //   u  when it last changed: the newer version of a sticky or a text box wins
 
 export const PAGE_WIDTH = 1100
 export const PAGE_HEIGHT = 850
 
-/** Tools that leave a stroke. A pixel-eraser rub is a stroke too, drawn with
- * `destination-out`, so it cuts through the ink beneath it. */
-export type InkTool = 'pen' | 'highlighter' | 'eraser'
+/** Tools that leave a stroke. */
+export type InkTool = 'pen' | 'highlighter'
 export type ShapeKind = 'rect' | 'ellipse' | 'line' | 'arrow'
 export type Background = 'blank' | 'dots' | 'grid' | 'lines'
 
-export const INK_TOOLS: readonly InkTool[] = ['pen', 'highlighter', 'eraser']
+export const INK_TOOLS: readonly InkTool[] = ['pen', 'highlighter']
 export const SHAPE_KINDS: readonly ShapeKind[] = ['rect', 'ellipse', 'line', 'arrow']
 export const BACKGROUNDS: readonly Background[] = ['blank', 'dots', 'grid', 'lines']
 
@@ -51,6 +49,20 @@ export interface Shape extends ItemBase {
   y2: number
 }
 
+/** What is left of a stroke or shape after the pixel eraser rubbed part of it out: its
+ * outline, filled. The browser that rubbed replaces the item with one fill per piece left
+ * (keeping its `t`, so it stays in the same place in the drawing order), and each piece
+ * then moves on its own. */
+export interface Fill extends ItemBase {
+  kind: 'fill'
+  /** A highlighter's fill is see-through; anything else ('pen') is solid. */
+  tool: InkTool
+  color: string
+  /** Closed rings, each a flat point list: the outline, then any holes in it. Filled
+   * with the even-odd rule. */
+  rings: number[][]
+}
+
 export interface Sticky extends ItemBase {
   kind: 'sticky'
   x: number
@@ -71,7 +83,7 @@ export interface TextBox extends ItemBase {
   text: string
 }
 
-export type Item = Stroke | Shape | Sticky | TextBox
+export type Item = Stroke | Shape | Fill | Sticky | TextBox
 export type ItemKind = Item['kind']
 
 /** An item together with the page it lives on. */

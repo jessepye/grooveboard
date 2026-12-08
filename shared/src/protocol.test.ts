@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parseClientMessage, encodeServerMessage, MAX_MESSAGE_BYTES } from './protocol'
 import { LIMITS } from './limits'
-import type { Stroke, Sticky } from './model'
+import type { Fill, Stroke, Sticky } from './model'
 
 const NOW = 1_800_000_000_000
 
@@ -27,6 +27,18 @@ const sticky = (over: Partial<Sticky> = {}): Sticky => ({
   color: '#FFE066',
   rot: 1.5,
   text: 'Count by 2s!',
+  ...over,
+})
+
+const fill = (over: Partial<Fill> = {}): Fill => ({
+  kind: 'fill',
+  id: 'fill00000001',
+  t: NOW - 10,
+  u: NOW - 5,
+  tool: 'highlighter',
+  color: '#F8E16C',
+  // A square with a square hole.
+  rings: [[0, 0, 100, 0, 100, 100, 0, 100], [40, 40, 60, 40, 60, 60, 40, 60]],
   ...over,
 })
 
@@ -74,6 +86,29 @@ describe('parseClientMessage', () => {
     ['a non-integer time', { t: 1.5 }],
   ])('rejects a stroke with %s', (_label, over) => {
     expect(parse({ type: 'add', page: 0, items: [stroke(over as Partial<Stroke>)] }).ok).toBe(false)
+  })
+
+  it('refuses pixel-eraser rubs as strokes: rubbing cuts the ink instead', () => {
+    expect(parse({ type: 'add', page: 0, items: [stroke({ tool: 'eraser' as Stroke['tool'] })] }).ok).toBe(false)
+  })
+
+  it('accepts a fill (what is left of rubbed-out ink)', () => {
+    expect(parse({ type: 'add', page: 0, items: [{ ...fill(), extra: 1 }] })).toEqual({ ok: true, msg: { type: 'add', page: 0, items: [fill()] } })
+    expect(parse({ type: 'update', page: 0, item: fill({ tool: 'pen' }) }).ok).toBe(true)
+  })
+
+  it.each([
+    ['no rings', { rings: [] }],
+    ['a ring that is not a list', { rings: [5] }],
+    ['a ring of two points', { rings: [[0, 0, 1, 1]] }],
+    ['a ring with an odd number of coordinates', { rings: [[0, 0, 1, 0, 1, 1, 0]] }],
+    ['too many rings', { rings: Array(LIMITS.maxFillRings + 1).fill([0, 0, 1, 0, 1, 1]) }],
+    ['too many points in all', { rings: [Array(LIMITS.maxFillPoints * 2 + 2).fill(1)] }],
+    ['a coordinate far off the page', { rings: [[0, 0, 1, 0, 1, 99999]] }],
+    ['an unknown tool', { tool: 'eraser' }],
+    ['a bad color', { color: 'blue' }],
+  ])('rejects a fill with %s', (_label, over) => {
+    expect(parse({ type: 'add', page: 0, items: [fill(over as Partial<Fill>)] }).ok).toBe(false)
   })
 
   it('rejects sticky text over the length limit', () => {

@@ -1,6 +1,6 @@
 // Geometry for drawing and erasing, kept free of React and canvas so it is testable.
 
-import type { Item, Shape } from '@grooveboard/shared'
+import type { Fill, Item, Shape } from '@grooveboard/shared'
 
 /** Shortest distance from (px, py) to the segment (ax, ay)–(bx, by). */
 export function distToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
@@ -50,11 +50,23 @@ export function shapeSegments(s: Shape): number[][] {
   }
 }
 
-/** Whether the whole-stroke eraser at (x, y) with `radius` touches this item.
- * Pixel-eraser rubs are never hit: removing one would bring back the ink it rubbed out. */
+/** Whether (x, y) is inside a fill's ink, or within `radius` of its edge. */
+function hitFill(item: Fill, x: number, y: number, radius: number): boolean {
+  let odd = false
+  for (const r of item.rings) {
+    for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+      if (distToSegment(x, y, r[j], r[j + 1], r[i], r[i + 1]) <= radius) return true
+      if ((r[i + 1] > y) !== (r[j + 1] > y) && x < ((r[j] - r[i]) * (y - r[i + 1])) / (r[j + 1] - r[i + 1]) + r[i]) odd = !odd
+    }
+  }
+  return odd
+}
+
+/** Whether the whole-stroke eraser (or the move tool) at (x, y) with `radius` touches
+ * this item. */
 export function hitItem(item: Item, x: number, y: number, radius: number): boolean {
+  if (item.kind === 'fill') return hitFill(item, x, y, radius)
   if (item.kind === 'stroke') {
-    if (item.tool === 'eraser') return false
     const reach = radius + item.size / 2
     const p = item.pts
     if (p.length === 2) return Math.hypot(x - p[0], y - p[1]) <= reach
