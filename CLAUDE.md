@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-GrooveBoard is a simple, real-time collaborative whiteboard designed for ease of use (even for younger users; audience 13+). It is in **Phase 1**: the full app and a serverless realtime service are built and tested; the first AWS deploy is pending (`docs/todo.md`). Design: `docs/architecture.md`. Plans: `docs/roadmap.md`.
+GrooveBoard is a simple, real-time collaborative whiteboard designed for ease of use (even for younger users; audience 13+). It is in **Phase 1**: the full app and a serverless realtime service are built, tested and live at `grooveboard.online` (every merge to `main` deploys); Milestone 1's last checks are open (`docs/todo.md`). Design: `docs/architecture.md`. Plans: `docs/roadmap.md`.
 
 ## Current Repo State
 
@@ -14,7 +14,7 @@ npm workspaces (root `package.json`), Node 26 (`.nvmrc`; `engines` + `engine-str
 - `backend/` — the realtime service. `src/realtime/app.ts` is the logic (connect, disconnect, messages), independent of AWS; `lambda.ts` adapts it to API Gateway WebSocket events; `sender.ts` posts to connections. Storage behind the `Store` interface (`src/store/`): `DynamoStore` (single table, layout in `dynamo.ts`) and `MemoryStore`, both run through the same contract tests. `src/cleanup/` deletes boards whose TTL expired; `src/breaker/` is the cost breaker (ported from the wnit project). `src/local/server.ts` runs the same app on a local `ws` server (in memory, or DynamoDB Local with `DYNAMODB_ENDPOINT`). `build.mjs` bundles each Lambda with esbuild into `dist/<name>/index.mjs`.
 - `frontend/` — Vite 8 + React 19, Vitest + React Testing Library (jsdom). `src/realtime/session.ts` (`BoardSession`) is the protocol client: joining, outbox, reconnects, batching, pacing by room size, per-person undo; React reads it with `useSyncExternalStore` (`useBoardSession.ts`). `src/drawing/` is pure, tested logic: `gestures.ts` turns press-drag-release into board changes per tool (including the move tool's selection), `transform.ts` moves/resizes/turns groups of items, `recognize.ts` snaps held pen strokes to shapes, `render.ts` draws items on a canvas. `src/components/` is the UI ported from the prototype (`Whiteboard` composes it). `src/lib/`: geometry, undo history, routes, localStorage prefs. Styles: `src/styles/app.css` (the prototype's tokens and themes). `VITE_WS_URL` points it at the realtime service (default `ws://<host>:3001`).
 - `infra/` — `template.yaml` (SAM: S3 + CloudFront site, API Gateway WebSocket API, Lambdas, DynamoDB, ACM, Route 53, breaker), `deploy.sh` (settings live here), `github-deploy-role.yaml` (OIDC role trusting only `main`), `README.md` (setup, breaker, costs).
-- `.github/workflows/` — `ci.yml` (every push: lint, types, tests with DynamoDB Local, builds, cfn-lint), `deploy.yml` (merge to `main` deploys, once `AWS_DEPLOY_ROLE_ARN` is set), `breaker.yml` (status/off/on by hand).
+- `.github/workflows/` — `ci.yml` (every push: lint, types, tests with DynamoDB Local, builds, cfn-lint), `deploy.yml` (merge to `main` deploys, through the `AWS_DEPLOY_ROLE_ARN` secret), `breaker.yml` (status/off/on by hand).
 - `grooveboard-claude-design/` — the original **design prototype** (open `GrooveBoard.html`; React UMD + in-browser Babel). Reference only; not built or deployed.
 - `docs/` — architecture, roadmap, todo.
 

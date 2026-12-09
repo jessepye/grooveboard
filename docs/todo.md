@@ -8,13 +8,10 @@ Task tracking for the current milestone. The plan behind it (phases, decisions) 
 
 ## Now
 
-The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
+The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy from GitHub", step 5.
 
-- [ ] Create the deploy role stack (`infra/github-deploy-role.yaml`), from a clone or CloudShell
-- [ ] Repository secrets: `AWS_DEPLOY_ROLE_ARN`, and optionally `NOTIFY_EMAIL`
-- [ ] Check `grooveboard.online`, `www` and `ws` have no DNS records yet
-- [ ] Merge to `main`; watch Actions → Deploy
-- [ ] Confirm the breaker's SNS email; activate the `project` cost allocation tag
+- [ ] Confirm the breaker's SNS email (if `NOTIFY_EMAIL` is set)
+- [ ] Activate the `project` cost allocation tag
 - [ ] Verify two people on different networks (one on a phone) can draw together
 - [ ] Run Actions → AWS breaker → `status` once, to see the estimates
 
@@ -36,7 +33,7 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 - [x] Browser paces cursors and ink-in-progress by room size; they switch off in big rooms
 - [x] Log groups keep 14 days
 - [x] Everything tagged `project=grooveboard` (stack tags)
-- [ ] Activate the `project` cost allocation tag after the first deploy
+- [ ] Activate the `project` cost allocation tag (see Now)
 - [ ] CloudFront itself has no breaker; if the site is ever flooded, consider CloudFront's flat-rate plan or a WAF rate rule
 
 ### Abuse of an open anonymous real-time service
@@ -73,6 +70,7 @@ The first deploy. Steps and commands: `infra/README.md`, "Deploy from GitHub".
 
 ## Done
 
+- First deploy (Dec 2026): deploy role stack and `AWS_DEPLOY_ROLE_ARN` secret set up; `grooveboard.online` and `ws.grooveboard.online` live; GitHub Actions deploys every merge to `main`
 - Move tool works on groups (Dec 2026): drag a box to select, Shift+click to add or remove, drag to move, corners to resize, a handle to turn (rectangles, circles and stamps turned at an angle become fills; sticky notes and text stay upright). Ctrl+A selects the page. `update` now carries several items, so a group change is one message
 - Filled rectangles and circles (Dec 2026): Outline / Filled in the shape options; filled shapes are hit, selected and erased across their inside
 - Shape recognition (Dec 2026): with "Snap pen drawings to shapes" turned on in Settings (off by default), a rough line, circle or box drawn with the pen and held still for a moment snaps to a clean shape. Settings got a gear icon
