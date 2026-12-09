@@ -8,7 +8,7 @@ How this file works: the current milestone is planned in detail, the rest of the
 
 ## Phase 1: Real-time anonymous collaboration
 
-### Milestone 1 — people draw together on a deployed board (built; deploy pending)
+### Milestone 1 — people draw together on a deployed board (deployed; last checks open)
 
 **Done when:** two anonymous users on different networks open the same board URL at `grooveboard.online` and see each other's work live, and the board survives a refresh.
 
@@ -19,7 +19,7 @@ Built in December 2026, as a rewrite on a serverless design (`docs/architecture.
 - 30-day retention through DynamoDB TTL
 - Deploys from GitHub Actions through OIDC (no stored keys); CI on every push
 
-Remaining: the one-time AWS setup in `infra/README.md`, the first deploy, and checking two people on different networks (`todo.md`).
+Deployed in December 2026: `grooveboard.online` is live, and every merge to `main` deploys. Remaining: checking two people on different networks, and the after-deploy steps (`todo.md`).
 
 ### Decided
 
