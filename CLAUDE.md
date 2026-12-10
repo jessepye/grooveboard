@@ -70,6 +70,7 @@ The app (from the repository root):
 ```bash
 npm install
 npm run dev            # realtime service (ws://localhost:3001, in memory) + Vite (http://localhost:5173)
+npm run dev -- --host  # the same, reachable from a phone or tablet on the same Wi-Fi
 npm run check          # lint + typecheck + all tests
 npm test               # all workspaces' tests; or: npm test -w @grooveboard/frontend
 npm run build          # Lambda bundles (backend/dist) + website (frontend/dist)
