@@ -278,6 +278,20 @@ describe('move tool', () => {
     expect(target.updates).toEqual([])
   })
 
+  it('picks a line a fingertip lands near, which a mouse pointer would miss', () => {
+    target.board = [line('only001', [0, 0, 100, 0])]
+    expect(startGesture(target, settings({ tool: 'select' }), 50, 20, 0)!.kind).toBe('marquee')
+    const g = startGesture(target, settings({ tool: 'select' }), 50, 20, 0, { selection: [], reach: 20 })!
+    expect(g.kind).toBe('move')
+    expect(g.selection).toEqual(['only001'])
+  })
+
+  it('picks the line right under a fingertip before one on top that is only near it', () => {
+    target.board = [line('under01', [0, 14, 100, 14], { t: 1 }), line('ontop01', [0, 0, 100, 0], { t: 2 })]
+    const g = startGesture(target, settings({ tool: 'select' }), 50, 12, 0, { selection: [], reach: 20 })!
+    expect(g.selection).toEqual(['under01'])
+  })
+
   it('selects nothing with a tap on empty paper', () => {
     target.board = [line('only001', [0, 0, 100, 0])]
     const g = startGesture(target, settings({ tool: 'select' }), 500, 500, 0, { selection: ['only001'] })!

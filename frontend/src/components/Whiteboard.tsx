@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, pageItems, type Background } from '@grooveboard/shared'
 import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
+import { Pointers } from '../lib/pointers'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
@@ -66,10 +67,12 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   const [following, setFollowing] = useState<string | null>(null)
   const [panel, setPanel] = useState<'share' | 'settings' | 'boards' | 'help' | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const [pointers] = useState(() => new Pointers())
+  useEffect(() => pointers.listen(window), [pointers])
   const { board, status } = snapshot
   const pages = Math.max(1, board.meta.pages)
   const page = Math.min(pageWanted, pages - 1)
-  const zoom = useZoom(wrapRef, prefs.toolbar)
+  const zoom = useZoom(wrapRef, prefs.toolbar, pointers)
   const { scale, padding } = zoom
 
   useEffect(() => {
@@ -168,7 +171,14 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   const closePanel = useCallback(() => setPanel(null), [])
 
   return (
-    <div className="gb-board">
+    <div
+      className="gb-board"
+      onContextMenu={e => {
+        // No browser menu over the board (a right click, a long press on a touch screen,
+        // a stylus button), except on text and links, where copy and paste are wanted.
+        if (!(e.target instanceof Element && e.target.closest('input, textarea, a'))) e.preventDefault()
+      }}
+    >
       <div
         className="gb-canvas-wrap"
         ref={wrapRef}
@@ -191,6 +201,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
             selection={selection}
             onSelect={setSelection}
             scrollRef={wrapRef}
+            pointers={pointers}
           />
         </div>
       </div>

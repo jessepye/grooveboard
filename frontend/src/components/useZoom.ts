@@ -1,12 +1,14 @@
 // The board's zoom: fits the page in the space the floating toolbar and bars leave
 // free, zooms from there up to 200% with the slider, a pinch, or Ctrl+wheel (a
-// trackpad pinch), and pans with two fingers, or one finger off the page. With a mouse
-// or pen it pans by dragging with Space held, with the middle button, or off the page.
-// Zoomed in, the page can be panned until a quarter of the board is margin.
+// trackpad pinch; Safari's own gesture events for one), and pans with two fingers, or
+// one finger off the page. With a mouse or pen it pans by dragging with Space held, with
+// the middle button, or off the page. Zoomed in, the page can be panned until a quarter
+// of the board is margin. A hand resting on the screen while a pen draws moves nothing.
 //
 // The same spot on the page stays under the fingers (or the pointer) while zooming.
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
+import type { Pointers } from '../lib/pointers'
 import type { ToolbarPosition } from '../lib/prefs'
 import { anchorScroll, clampZoom, fitScale, floatingInsets, panPadding, pinchZoom, type Insets } from '../lib/zoom'
 
@@ -14,6 +16,12 @@ const GAP = 12
 const SNAP = 0.005
 
 interface Point { x: number; y: number }
+
+/** Safari's event for a trackpad pinch (it sends no Ctrl+wheel for one). */
+interface SafariGestureEvent extends UIEvent { scale: number; clientX: number; clientY: number }
+
+/** Over these, Ctrl+wheel and pinches are left to the browser (they don't zoom the board). */
+const PANELS = '.gb-modal-back, .gb-drawer, .gb-scrim'
 
 export interface ZoomState {
   scale: number
@@ -32,7 +40,7 @@ export interface ZoomState {
 
 const sameInsets = (a: Insets, b: Insets) => a.left === b.left && a.top === b.top && a.right === b.right && a.bottom === b.bottom
 
-export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: ToolbarPosition): ZoomState {
+export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: ToolbarPosition, pointers: Pointers): ZoomState {
   const [zoom, setZoom] = useState<number | null>(null)
   const [fit, setFit] = useState(1)
   const [insets, setInsets] = useState<Insets>({ left: GAP, top: GAP, right: GAP, bottom: GAP })
@@ -140,7 +148,8 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
   // starts off the page (on the page it draws; PageSurface handles that).
   useEffect(() => {
     const wrap = wrapRef.current
-    if (!wrap) return
+    const board = wrap?.parentElement
+    if (!wrap || !board) return
     const touches = new Map<number, Point & { onPage: boolean }>()
     let pinch: { startDist: number; startScale: number; pagePt: Point } | null = null
 
@@ -158,7 +167,8 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
     }
 
     const onDown = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch') return
+      // A finger that lands while a pen draws is a resting hand: leave it be.
+      if (e.pointerType !== 'touch' || pointers.penDown) return
       const onPage = e.target instanceof Element && !!e.target.closest('.gb-page')
       touches.set(e.pointerId, { x: e.clientX, y: e.clientY, onPage })
       startPinch()
@@ -169,6 +179,11 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
       const prev = { x: t.x, y: t.y }
       t.x = e.clientX
       t.y = e.clientY
+      if (pointers.penDown) {
+        // A pen came down: the hand resting on the screen doesn't zoom or pan.
+        pinch = null
+        return
+      }
       if (pinch && touches.size === 2) {
         const { mid, dist } = two()
         viewTo(pinchZoom(pinch.startScale, pinch.startDist, dist, view.current.fit), pinch.pagePt, mid)
@@ -181,12 +196,37 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
       if (!touches.delete(e.pointerId)) return
       startPinch()
     }
-    // A trackpad pinch arrives as a wheel with Ctrl held.
+    // A trackpad pinch arrives as a wheel with Ctrl held, anywhere over the board (over
+    // the toolbar too: left to the browser, it would zoom the whole site, and Chrome
+    // keeps that zoom for the next visit).
+    const inPanel = (e: Event) => e.target instanceof Element && !!e.target.closest(PANELS)
+    let safariPinch: { scale: number; pagePt: Point } | null = null
     const onWheel = (e: WheelEvent) => {
-      if (!e.ctrlKey) return
+      if (!e.ctrlKey || inPanel(e)) return
       e.preventDefault()
+      if (safariPinch) return
       const client = { x: e.clientX, y: e.clientY }
       viewTo(view.current.scale * Math.exp(-e.deltaY * 0.01), pageAt(client), client)
+    }
+    // Safari (Mac, and iPad with a trackpad) tells of a trackpad pinch with gesture
+    // events instead. A pinch on a touch screen comes as touches (above), so it's left
+    // to those.
+    const onGestureStart = (e: Event) => {
+      if (inPanel(e)) return
+      e.preventDefault()
+      const g = e as SafariGestureEvent
+      safariPinch = pointers.touches ? null : { scale: view.current.scale, pagePt: pageAt({ x: g.clientX, y: g.clientY }) }
+    }
+    const onGestureChange = (e: Event) => {
+      if (!safariPinch) return
+      e.preventDefault()
+      const g = e as SafariGestureEvent
+      viewTo(safariPinch.scale * g.scale, safariPinch.pagePt, { x: g.clientX, y: g.clientY })
+    }
+    const onGestureEnd = (e: Event) => {
+      if (!safariPinch) return
+      e.preventDefault()
+      safariPinch = null
     }
 
     // Mouse and pen: drag with Space held or the middle button anywhere, or with the
@@ -241,7 +281,10 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
     wrap.addEventListener('pointermove', onMove)
     wrap.addEventListener('pointerup', onUp)
     wrap.addEventListener('pointercancel', onUp)
-    wrap.addEventListener('wheel', onWheel, { passive: false })
+    board.addEventListener('wheel', onWheel, { passive: false })
+    board.addEventListener('gesturestart', onGestureStart)
+    board.addEventListener('gesturechange', onGestureChange)
+    board.addEventListener('gestureend', onGestureEnd)
     wrap.addEventListener('pointerdown', onPanDown, true)
     wrap.addEventListener('pointermove', onPanMove, true)
     wrap.addEventListener('pointerup', onPanUp, true)
@@ -254,7 +297,10 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
       wrap.removeEventListener('pointermove', onMove)
       wrap.removeEventListener('pointerup', onUp)
       wrap.removeEventListener('pointercancel', onUp)
-      wrap.removeEventListener('wheel', onWheel)
+      board.removeEventListener('wheel', onWheel)
+      board.removeEventListener('gesturestart', onGestureStart)
+      board.removeEventListener('gesturechange', onGestureChange)
+      board.removeEventListener('gestureend', onGestureEnd)
       wrap.removeEventListener('pointerdown', onPanDown, true)
       wrap.removeEventListener('pointermove', onPanMove, true)
       wrap.removeEventListener('pointerup', onPanUp, true)
@@ -263,7 +309,7 @@ export function useZoom(wrapRef: RefObject<HTMLDivElement | null>, position: Too
       window.removeEventListener('keyup', onKeyUp)
       window.removeEventListener('blur', onBlur)
     }
-  }, [wrapRef, pageAt, viewTo])
+  }, [wrapRef, pageAt, viewTo, pointers])
 
   const fitted = zoom === null || scale - fit < SNAP
   const padding = useMemo(() => panPadding(insets, size.width, size.height, !fitted), [insets, size, fitted])

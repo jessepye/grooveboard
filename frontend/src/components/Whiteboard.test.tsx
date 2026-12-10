@@ -284,6 +284,123 @@ describe('Whiteboard', () => {
     vi.useRealTimers()
   })
 
+  describe('with fingers and a stylus', () => {
+    type Pointer = 'pointerDown' | 'pointerMove' | 'pointerUp'
+    const pen = (el: Element, type: Pointer, x: number, y: number, buttons = 1) =>
+      fireEvent[type](el, { clientX: x, clientY: y, button: 0, buttons: type === 'pointerUp' ? 0 : buttons, pointerType: 'pen', pointerId: 9, isPrimary: true })
+    const finger = (el: Element, type: Pointer, id: number, x: number, y: number) =>
+      fireEvent[type](el, { clientX: x, clientY: y, button: 0, pointerType: 'touch', pointerId: id, isPrimary: id === 1 })
+    const note = { id: 'sticky001', t: 1, u: 1, kind: 'sticky' as const, x: 10, y: 10, color: '#FFE066', rot: 0, text: 'Hi' }
+    const added = () => sentOfType('add') as unknown as { items: { pts: number[] }[] }[]
+
+    it('keeps the pen’s stroke when a hand rests on the screen while it draws', () => {
+      render(<Harness session={session} />)
+      act(() => socket.join())
+      const page = screen.getByTestId('page')
+      pen(page, 'pointerDown', 300, 300)
+      pen(page, 'pointerMove', 320, 300)
+      finger(page, 'pointerDown', 1, 500, 500)
+      finger(page, 'pointerMove', 1, 530, 520)
+      finger(page, 'pointerDown', 2, 560, 500)
+      finger(page, 'pointerMove', 2, 600, 520)
+      pen(page, 'pointerMove', 340, 300)
+      pen(page, 'pointerUp', 340, 300)
+      finger(page, 'pointerUp', 1, 530, 520)
+      finger(page, 'pointerUp', 2, 600, 520)
+      expect(added()).toHaveLength(1)
+      const pts = added()[0].items[0].pts
+      expect([pts[0], pts[1], pts.at(-2), pts.at(-1)]).toEqual([300, 300, 340, 300])
+      expect(screen.getByRole('button', { name: /fit/i })).toHaveAttribute('aria-pressed', 'true') // no zoom either
+    })
+
+    it('lets a pen put down while the side of a hand draws take over', () => {
+      render(<Harness session={session} />)
+      act(() => socket.join())
+      const page = screen.getByTestId('page')
+      finger(page, 'pointerDown', 1, 500, 500)
+      finger(page, 'pointerMove', 1, 510, 510)
+      pen(page, 'pointerDown', 300, 300)
+      pen(page, 'pointerMove', 340, 300)
+      finger(page, 'pointerMove', 1, 520, 520)
+      pen(page, 'pointerUp', 340, 300)
+      finger(page, 'pointerUp', 1, 520, 520)
+      expect(added()).toHaveLength(1)
+      expect(added()[0].items[0].pts.slice(0, 2)).toEqual([300, 300])
+    })
+
+    it('leaves a sticky note alone under a finger once a stylus has been used', () => {
+      render(<Harness session={session} />)
+      act(() => socket.join([{ page: 0, item: note }]))
+      pen(document.body, 'pointerDown', 5, 5)
+      pen(document.body, 'pointerUp', 5, 5)
+      const sticky = screen.getByRole('group', { name: /sticky note/i })
+      finger(sticky, 'pointerDown', 1, 100, 100)
+      finger(sticky, 'pointerMove', 1, 150, 140)
+      finger(sticky, 'pointerUp', 1, 150, 140)
+      expect(session.find('sticky001')?.item).toMatchObject({ x: 10, y: 10 })
+      expect(screen.getByRole('textbox', { name: /sticky note text/i })).not.toHaveFocus()
+    })
+
+    it('zooms with a pinch that starts on a sticky note, without moving the note or drawing', () => {
+      render(<Harness session={session} />)
+      act(() => socket.join([{ page: 0, item: note }]))
+      const page = screen.getByTestId('page')
+      const sticky = screen.getByRole('group', { name: /sticky note/i })
+      const slider = screen.getByRole('slider', { name: /zoom/i }) as HTMLInputElement
+      const before = Number(slider.value)
+      finger(sticky, 'pointerDown', 1, 100, 100)
+      finger(sticky, 'pointerMove', 1, 90, 100)
+      finger(page, 'pointerDown', 2, 400, 100)
+      finger(page, 'pointerMove', 2, 450, 100)
+      finger(sticky, 'pointerMove', 1, 60, 100)
+      finger(sticky, 'pointerUp', 1, 60, 100)
+      finger(page, 'pointerUp', 2, 450, 100)
+      expect(Number(slider.value)).toBeGreaterThan(before)
+      expect(session.find('sticky001')?.item).toMatchObject({ x: 10, y: 10 })
+      expect(sentOfType('add')).toHaveLength(0)
+    })
+
+    it('opens a sticky note for typing on a finger tap that wobbles a little', () => {
+      render(<Harness session={session} />)
+      act(() => socket.join([{ page: 0, item: note }]))
+      const sticky = screen.getByRole('group', { name: /sticky note/i })
+      finger(sticky, 'pointerDown', 1, 100, 100)
+      finger(sticky, 'pointerMove', 1, 105, 104)
+      finger(sticky, 'pointerUp', 1, 105, 104)
+      expect(screen.getByRole('textbox', { name: /sticky note text/i })).toHaveFocus()
+      expect(session.find('sticky001')?.item).toMatchObject({ x: 10, y: 10 })
+    })
+
+    it('erases with the eraser end of a pen, whatever the tool', async () => {
+      render(<Harness session={session} />)
+      act(() => socket.join([{ page: 0, item: { id: 'line0001', t: 1, u: 1, kind: 'stroke', tool: 'pen', color: '#2A2118', size: 4, pts: [100, 300, 500, 300] } }]))
+      const page = screen.getByTestId('page')
+      pen(page, 'pointerDown', 300, 280, 32)
+      pen(page, 'pointerMove', 300, 320, 32)
+      pen(page, 'pointerUp', 300, 320)
+      await act(() => vi.waitFor(() => expect(sentOfType('del')).toMatchObject([{ ids: ['line0001'] }])))
+    })
+  })
+
+  it('shows no browser menu over the board, except on text', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    // fireEvent returns false when the default (the menu) was prevented.
+    expect(fireEvent.contextMenu(screen.getByTestId('page'))).toBe(false)
+    expect(fireEvent.contextMenu(screen.getByRole('toolbar', { name: /tools/i }))).toBe(false)
+    await userEvent.click(screen.getByRole('button', { name: defaultBoardTitle(BOARD) }))
+    expect(fireEvent.contextMenu(screen.getByRole('textbox', { name: /board title/i }))).toBe(true)
+  })
+
+  it('zooms the board, not the whole site, with a trackpad pinch over the toolbar', () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const slider = screen.getByRole('slider', { name: /zoom/i }) as HTMLInputElement
+    const before = Number(slider.value)
+    expect(fireEvent.wheel(screen.getByRole('toolbar', { name: /tools/i }), { ctrlKey: true, deltaY: -50 })).toBe(false)
+    expect(Number(slider.value)).toBeGreaterThan(before)
+  })
+
   it('explains how things work in the help', async () => {
     render(<Harness session={session} />)
     await userEvent.click(screen.getByRole('button', { name: /help/i }))

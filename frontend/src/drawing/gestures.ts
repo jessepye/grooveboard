@@ -79,6 +79,9 @@ export interface SelectContext {
   handle?: Handle
   /** The press is on this item (a sticky note or text box, which are not on the canvas). */
   on?: string
+  /** How near a line a press still picks it (page units) when nothing is closer: a
+   * fingertip covers more of the page than a mouse pointer. */
+  reach?: number
 }
 
 export interface Gesture {
@@ -352,7 +355,11 @@ function selectGesture(target: GestureTarget, ctx: SelectContext, x: number, y: 
   const selected = items.filter(i => ctx.selection.includes(i.id))
   if (ctx.handle && selected.length) return transformGesture(target, selected, ctx.handle, x, y)
 
-  const hit = ctx.on ? items.find(i => i.id === ctx.on) : [...items].reverse().find(i => hitItem(i, x, y, MOVE_HIT_RADIUS))
+  const topFirst = [...items].reverse()
+  const near = (radius: number) => topFirst.find(i => hitItem(i, x, y, radius))
+  const hit = ctx.on
+    ? items.find(i => i.id === ctx.on)
+    : near(MOVE_HIT_RADIUS) ?? (ctx.reach && ctx.reach > MOVE_HIT_RADIUS ? near(ctx.reach) : undefined)
   if (hit) {
     const already = ctx.selection.includes(hit.id)
     if (ctx.shift) {

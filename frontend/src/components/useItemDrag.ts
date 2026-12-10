@@ -1,10 +1,12 @@
 // Dragging a sticky note or text box: moves show for everyone as they happen, and
-// letting go makes one undo step. A press without a move is a tap.
+// letting go makes one undo step. A press that hardly moves is a tap. A second finger
+// turns a finger's drag into a pinch: the item goes back where it was.
 
 import { useRef, useState, type PointerEvent } from 'react'
 import { PAGE_HEIGHT, PAGE_WIDTH, type Item } from '@grooveboard/shared'
 import { itemBounds } from '../drawing/gestures'
 import { roundCoord } from '../lib/geometry'
+import type { Pointers } from '../lib/pointers'
 import type { BoardSession } from '../realtime/session'
 
 interface DragOptions {
@@ -12,13 +14,18 @@ interface DragOptions {
   page: number
   session: BoardSession
   scale: number
+  pointers: Pointers
   onTap(): void
 }
 
+/** How far (screen px) a press may wander and still be a tap: fingers wobble more than
+ * a pen, and a pen more than a mouse. */
+const TAP_SLOP: Record<string, number> = { mouse: 4, pen: 6, touch: 10 }
+
 const clamp = (v: number, lo: number, hi: number) => (lo > hi ? 0 : Math.min(hi, Math.max(lo, v)))
 
-export function useItemDrag({ item, page, session, scale, onTap }: DragOptions) {
-  const drag = useRef<{ sx: number; sy: number; original: Item & { x: number; y: number }; moved: boolean; pointer: number } | null>(null)
+export function useItemDrag({ item, page, session, scale, pointers, onTap }: DragOptions) {
+  const drag = useRef<{ sx: number; sy: number; original: Item & { x: number; y: number }; moved: boolean; pointer: number; type: string } | null>(null)
   const [dragging, setDragging] = useState(false)
 
   const moveTo = (dx: number, dy: number, before?: Item) => {
@@ -31,6 +38,13 @@ export function useItemDrag({ item, page, session, scale, onTap }: DragOptions) 
     session.update(page, { ...current, x, y, u: session.clock.next() }, before ? { before } : {})
   }
 
+  /** Puts the item back where it was (no undo step: nothing changed). */
+  const cancel = () => {
+    if (drag.current?.moved) moveTo(0, 0)
+    drag.current = null
+    setDragging(false)
+  }
+
   return {
     dragging,
     handlers: {
@@ -38,14 +52,15 @@ export function useItemDrag({ item, page, session, scale, onTap }: DragOptions) 
         if (e.button !== 0) return
         e.stopPropagation()
         e.currentTarget.setPointerCapture?.(e.pointerId)
-        drag.current = { sx: e.clientX, sy: e.clientY, original: item, moved: false, pointer: e.pointerId }
+        drag.current = { sx: e.clientX, sy: e.clientY, original: item, moved: false, pointer: e.pointerId, type: e.pointerType }
       },
       onPointerMove(e: PointerEvent<HTMLElement>) {
         const d = drag.current
         if (!d || d.pointer !== e.pointerId) return
+        if (d.type === 'touch' && pointers.touches >= 2) return cancel() // a pinch
         const dx = (e.clientX - d.sx) / scale
         const dy = (e.clientY - d.sy) / scale
-        if (!d.moved && Math.hypot(dx * scale, dy * scale) < 4) return
+        if (!d.moved && Math.hypot(dx * scale, dy * scale) < (TAP_SLOP[d.type] ?? 4)) return
         if (!d.moved) setDragging(true)
         d.moved = true
         moveTo(dx, dy)
@@ -53,15 +68,14 @@ export function useItemDrag({ item, page, session, scale, onTap }: DragOptions) 
       onPointerUp(e: PointerEvent<HTMLElement>) {
         const d = drag.current
         if (!d || d.pointer !== e.pointerId) return
+        // Lifted while another finger is still down: that was a pinch.
+        if (d.type === 'touch' && pointers.touches > 0) return cancel()
         if (d.moved) moveTo((e.clientX - d.sx) / scale, (e.clientY - d.sy) / scale, d.original)
         drag.current = null
         setDragging(false)
         if (!d.moved) onTap()
       },
-      onPointerCancel() {
-        drag.current = null
-        setDragging(false)
-      },
+      onPointerCancel: cancel,
     },
   }
 }

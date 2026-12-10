@@ -29,6 +29,13 @@
   --gb-font-display: "Fraunces Variable", "Fraunces", Georgia, serif;
   --gb-font-body: "Nunito Variable", "Nunito", system-ui, sans-serif;
   --gb-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* The edges a notch, rounded corners or the home bar cover (iPad, iPhone): the page
+     is laid out under them (viewport-fit=cover), the controls are kept clear of them. */
+  --gb-safe-top: env(safe-area-inset-top, 0px);
+  --gb-safe-right: env(safe-area-inset-right, 0px);
+  --gb-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --gb-safe-left: env(safe-area-inset-left, 0px);
 }
 
 [data-theme="ocean"] { --gb-bg: #EEF3F5; --gb-bg-deep: #DCE6EA; --gb-paper: #F8FAFB; --gb-line: #D2DCE2; --gb-accent: #3F7A95; }
@@ -65,12 +72,9 @@ button:disabled { cursor: default; }
   box-shadow: var(--gb-shadow-sm); display: inline-flex; align-items: center; gap: 8px; white-space: nowrap;
   transition: background .15s, box-shadow .15s, transform .08s;
 }
-.gb-btn:hover { box-shadow: var(--gb-shadow-md); }
 .gb-btn:active { transform: translateY(1px); }
 .gb-btn-primary { background: var(--gb-ink); color: var(--gb-paper); border-color: var(--gb-ink); }
-.gb-btn-primary:hover { background: #2D2A26; }
 .gb-btn-ghost { background: transparent; box-shadow: none; border-color: transparent; }
-.gb-btn-ghost:hover { background: var(--gb-bg-deep); box-shadow: none; }
 .gb-btn-icon { width: 36px; padding: 0; justify-content: center; }
 
 .gb-panel { background: var(--gb-paper); border: var(--gb-stroke); border-radius: var(--gb-radius); box-shadow: var(--gb-shadow-sm); }
@@ -88,7 +92,13 @@ button:disabled { cursor: default; }
 }
 
 /* ── Board screen ── */
-.gb-board { position: absolute; inset: 0; touch-action: pan-x pan-y; /* no browser pinch-zoom: the board zooms itself */ }
+.gb-board {
+  position: absolute; inset: 0; touch-action: pan-x pan-y; /* no browser pinch-zoom: the board zooms itself */
+  /* No grey flash on tapped things (iPad, Chromebook touch screens), and a long press
+     on the controls doesn't select their labels. Text you type stays selectable. */
+  -webkit-tap-highlight-color: transparent; user-select: none; -webkit-user-select: none;
+}
+.gb-board input, .gb-board textarea { user-select: text; -webkit-user-select: text; }
 .gb-canvas-wrap { position: absolute; inset: 0; background: var(--gb-bg-deep); overflow: auto; touch-action: none; }
 .gb-canvas-mat { display: flex; align-items: center; justify-content: center; min-width: 100%; min-height: 100%; width: max-content; }
 .gb-page-sizer { position: relative; flex-shrink: 0; }
@@ -175,7 +185,7 @@ button:disabled { cursor: default; }
 .gb-cursor-name { display: block; margin: -4px 0 0 12px; padding: 2px 8px; border-radius: 4px; color: white; font-size: 11px; font-weight: 700; white-space: nowrap; width: max-content; }
 
 /* ── Top bar ── */
-.gb-topbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; z-index: 40; pointer-events: none; }
+.gb-topbar { position: absolute; top: calc(12px + var(--gb-safe-top)); left: calc(12px + var(--gb-safe-left)); right: calc(12px + var(--gb-safe-right)); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; z-index: 40; pointer-events: none; }
 .gb-topbar > * { pointer-events: auto; }
 .gb-topbar-group { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .gb-title-box { padding: 0 12px; height: 36px; display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -188,11 +198,9 @@ button:disabled { cursor: default; }
 .gb-title-input { border: 0; background: transparent; outline: none; width: 220px; padding: 0; color: var(--gb-ink); }
 .gb-undo-group { padding: 2px; display: flex; }
 .gb-icon-btn { width: 32px; height: 32px; border: 0; background: transparent; border-radius: 6px; display: flex; align-items: center; justify-content: center; padding: 0; }
-.gb-icon-btn:hover:not(:disabled) { background: var(--gb-bg-deep); }
 .gb-icon-btn:disabled { opacity: 0.3; }
 .gb-people { position: relative; }
 .gb-avatars { display: flex; padding: 0 0 0 4px; border: 0; background: none; cursor: pointer; border-radius: var(--gb-radius-pill); }
-.gb-avatars:hover .gb-avatar { box-shadow: var(--gb-shadow-sm); }
 .gb-avatars .gb-avatar + .gb-avatar { margin-left: -8px; }
 .gb-avatar.following { outline: 2px solid var(--gb-ink); outline-offset: 1px; z-index: 1; }
 .gb-avatar-more { background: var(--gb-ink-soft); }
@@ -207,18 +215,18 @@ button:disabled { cursor: default; }
 
 /* Following someone: a note under the top bar. */
 .gb-follow-banner {
-  position: absolute; top: 60px; left: 50%; transform: translateX(-50%); z-index: 35; display: flex; align-items: center; gap: 8px;
+  position: absolute; top: calc(60px + var(--gb-safe-top)); left: 50%; transform: translateX(-50%); z-index: 35; display: flex; align-items: center; gap: 8px;
   padding: 4px 4px 4px 12px; font-size: 13px; font-weight: 600; border-width: 2px; white-space: nowrap;
 }
 .gb-follow-banner .gb-dot { width: 8px; height: 8px; }
 
 /* ── Page navigation and zoom ── */
-.gb-pagenav { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; z-index: 30; max-width: calc(100vw - 260px); overflow-x: auto; }
+.gb-pagenav { position: absolute; left: 50%; bottom: calc(20px + var(--gb-safe-bottom)); transform: translateX(-50%); display: flex; align-items: center; gap: 2px; padding: 4px; z-index: 30; max-width: calc(100vw - 260px); overflow-x: auto; }
 .gb-pagenav button { min-width: 30px; height: 30px; padding: 0 8px; border-radius: 6px; border: 0; background: transparent; font-weight: 600; font-size: 13px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .gb-pagenav button[aria-current="page"] { background: var(--gb-bg-deep); font-weight: 800; }
 .gb-pagenav button:disabled { opacity: 0.3; }
 .gb-pagenav .gb-sep { width: 1px; height: 18px; background: var(--gb-line); margin: 0 2px; flex-shrink: 0; }
-.gb-zoom { position: absolute; bottom: 20px; right: 20px; z-index: 45; border-radius: var(--gb-radius-pill); padding: 4px 12px 4px 4px; display: flex; align-items: center; gap: 6px; color: var(--gb-ink-soft); }
+.gb-zoom { position: absolute; bottom: calc(20px + var(--gb-safe-bottom)); right: calc(20px + var(--gb-safe-right)); z-index: 45; border-radius: var(--gb-radius-pill); padding: 4px 12px 4px 4px; display: flex; align-items: center; gap: 6px; color: var(--gb-ink-soft); }
 .gb-zoom button { min-width: 52px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; font-size: 12px; font-weight: 700; color: var(--gb-ink); }
 .gb-zoom button[aria-pressed="true"] { background: var(--gb-ink); color: var(--gb-paper); }
 .gb-zoom input[type="range"] { width: 140px; margin: 0; accent-color: var(--gb-ink); touch-action: pan-x; }
@@ -229,16 +237,15 @@ button:disabled { cursor: default; }
   position: absolute; z-index: 50; background: var(--gb-paper); border: var(--gb-stroke); border-radius: 28px;
   box-shadow: var(--gb-shadow-md); padding: 6px; display: flex; gap: 2px; align-items: center;
 }
-.gb-toolbar.left { left: 16px; top: 50%; transform: translateY(-50%); flex-direction: column; }
-.gb-toolbar.right { right: 16px; top: 50%; transform: translateY(-50%); flex-direction: column; }
-.gb-toolbar.bottom { bottom: 64px; left: 50%; transform: translateX(-50%); }
-.gb-toolbar.top { top: 60px; left: 50%; transform: translateX(-50%); }
+.gb-toolbar.left { left: calc(16px + var(--gb-safe-left)); top: 50%; transform: translateY(-50%); flex-direction: column; }
+.gb-toolbar.right { right: calc(16px + var(--gb-safe-right)); top: 50%; transform: translateY(-50%); flex-direction: column; }
+.gb-toolbar.bottom { bottom: calc(64px + var(--gb-safe-bottom)); left: 50%; transform: translateX(-50%); }
+.gb-toolbar.top { top: calc(60px + var(--gb-safe-top)); left: 50%; transform: translateX(-50%); }
 .gb-tool-wrap { position: relative; }
 .gb-tool {
   position: relative; width: 44px; height: 44px; border: 0; border-radius: 50%; background: transparent;
   display: flex; align-items: center; justify-content: center; padding: 0; transition: background .12s;
 }
-.gb-tool:hover { background: var(--gb-bg-deep); }
 .gb-tool[aria-pressed="true"] { background: var(--gb-ink); color: var(--gb-paper); }
 .gb-tool .gb-tool-color { position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); width: 18px; height: 4px; border-radius: 2px; pointer-events: none; }
 .gb-tool[aria-pressed="true"] .gb-tool-color { box-shadow: 0 0 0 1.5px var(--gb-paper); }
@@ -321,6 +328,7 @@ button:disabled { cursor: default; }
   position: absolute; top: 0; bottom: 0; left: 0; width: 360px; max-width: 90vw; z-index: 91;
   background: var(--gb-paper); border-right: var(--gb-stroke); box-shadow: var(--gb-shadow-lg);
   display: flex; flex-direction: column; animation: gb-slide .22s cubic-bezier(.2,.7,.2,1);
+  padding: var(--gb-safe-top) 0 var(--gb-safe-bottom) var(--gb-safe-left);
 }
 @keyframes gb-slide { from { transform: translateX(-100%); } to { transform: none; } }
 .gb-drawer-head { padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: var(--gb-stroke); }
@@ -328,12 +336,11 @@ button:disabled { cursor: default; }
 .gb-search input { border: 0; background: transparent; outline: none; font: inherit; font-size: 13px; font-weight: 600; flex: 1; min-width: 0; color: var(--gb-ink); }
 .gb-board-list { flex: 1; overflow: auto; padding: 0 8px 16px; }
 .gb-board-item { display: flex; align-items: center; border-radius: 10px; margin-bottom: 2px; }
-.gb-board-item:hover, .gb-board-item.current { background: var(--gb-bg-deep); }
+.gb-board-item.current { background: var(--gb-bg-deep); }
 .gb-board-item a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px; color: inherit; text-decoration: none; }
 .gb-board-item .gb-board-title { font-family: var(--gb-font-display); font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gb-board-item .gb-board-when { font-size: 11px; color: var(--gb-ink-soft); margin-top: 2px; }
-.gb-board-item .gb-icon-btn { opacity: 0; margin-right: 6px; }
-.gb-board-item:hover .gb-icon-btn, .gb-board-item .gb-icon-btn:focus-visible { opacity: 1; }
+.gb-board-item .gb-icon-btn { margin-right: 6px; }
 .gb-drawer-foot { padding: 12px 16px; border-top: var(--gb-stroke); display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .gb-empty { padding: 20px 8px; font-size: 13px; color: var(--gb-ink-soft); line-height: 1.5; }
 
@@ -350,21 +357,36 @@ button:disabled { cursor: default; }
 .gb-toggle .gb-choice-desc { display: block; font-weight: 500; margin-top: 2px; }
 
 /* ── Notices ── */
-.gb-toasts { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); z-index: 1500; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
+.gb-toasts { position: absolute; left: 50%; top: calc(64px + var(--gb-safe-top)); transform: translateX(-50%); z-index: 1500; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .gb-toast { pointer-events: auto; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 16px; background: var(--gb-ink); color: var(--gb-paper); border-radius: var(--gb-radius); box-shadow: var(--gb-shadow-lg); font-size: 13px; font-weight: 600; max-width: 90vw; animation: gb-pop .2s ease; }
 .gb-toast .gb-icon-btn { color: var(--gb-paper); width: 26px; height: 26px; }
-.gb-toast .gb-icon-btn:hover { background: rgba(255,255,255,.12); }
 
 .gb-fullscreen-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--gb-bg); z-index: 3000; padding: 24px; }
 .gb-fullscreen-msg .gb-modal { animation: none; }
+
+/* Hover effects only where something can hover (a mouse, a trackpad): on a touch
+   screen a tapped button would keep looking hovered, and the boards list hides
+   its remove buttons until hovered, which a finger can't do. */
+@media (hover: hover) {
+  .gb-btn:hover { box-shadow: var(--gb-shadow-md); }
+  .gb-btn-primary:hover { background: #2D2A26; }
+  .gb-btn-ghost:hover { background: var(--gb-bg-deep); box-shadow: none; }
+  .gb-icon-btn:hover:not(:disabled) { background: var(--gb-bg-deep); }
+  .gb-avatars:hover .gb-avatar { box-shadow: var(--gb-shadow-sm); }
+  .gb-tool:hover:not([aria-pressed="true"]):not(.confirm) { background: var(--gb-bg-deep); }
+  .gb-board-item:hover { background: var(--gb-bg-deep); }
+  .gb-board-item .gb-icon-btn { opacity: 0; }
+  .gb-board-item:hover .gb-icon-btn, .gb-board-item .gb-icon-btn:focus-visible { opacity: 1; }
+  .gb-toast .gb-icon-btn:hover { background: rgba(255,255,255,.12); }
+}
 
 @media (max-width: 720px) {
   .gb-title, .gb-title-input { max-width: 130px; }
   .gb-hide-small { display: none !important; }
   .gb-avatars .gb-avatar:nth-child(n+3) { display: none; }
   .gb-shortcuts { grid-template-columns: 1fr; }
-  .gb-toolbar.bottom { bottom: 64px; max-width: calc(100vw - 16px); overflow-x: auto; }
-  .gb-pagenav { max-width: calc(100vw - 210px); left: 12px; transform: none; }
+  .gb-toolbar.bottom { max-width: calc(100vw - 16px); overflow-x: auto; }
+  .gb-pagenav { max-width: calc(100vw - 210px); left: calc(12px + var(--gb-safe-left)); transform: none; }
   .gb-zoom button { min-width: 44px; padding: 0 8px; }
   .gb-zoom input[type="range"] { width: 90px; }
   .gb-zoom svg { display: none; }

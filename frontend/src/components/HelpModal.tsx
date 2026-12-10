@@ -17,7 +17,7 @@ export function HelpModal({ onClose }: HelpModalProps) {
           <ul>
             <li><b>Zoom:</b> the slider at the bottom right, pinch on a touch screen or trackpad, or <kbd>Ctrl</kbd> + scroll.</li>
             <li><b>Move the page around</b> when zoomed in: hold <kbd>Space</kbd> and drag, drag with the middle mouse button, drag the grey area around the page, or just scroll (<kbd>Shift</kbd> + scroll goes sideways).</li>
-            <li>On a touch screen, drag with <b>two fingers</b>. After you’ve used a stylus, one finger moves the page too.</li>
+            <li>On a touch screen, drag with <b>two fingers</b>. After you’ve used a stylus, one finger moves the page too, and your hand can rest on the screen while you draw.</li>
           </ul>
         </section>
         <section>
@@ -51,12 +51,12 @@ export function HelpModal({ onClose }: HelpModalProps) {
             <div><dt><kbd>Ctrl</kbd> <kbd>Z</kbd></dt><dd>Undo</dd></div>
             <div><dt><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>Z</kbd></dt><dd>Redo</dd></div>
             <div><dt><kbd>Ctrl</kbd> <kbd>A</kbd></dt><dd>Select everything on the page</dd></div>
-            <div><dt><kbd>Delete</kbd></dt><dd>Delete what’s selected</dd></div>
+            <div><dt><kbd>Delete</kbd> <kbd>Backspace</kbd></dt><dd>Delete what’s selected</dd></div>
             <div><dt><kbd>Esc</kbd></dt><dd>Select nothing</dd></div>
             <div><dt><kbd>PgUp</kbd> <kbd>PgDn</kbd></dt><dd>Previous / next page</dd></div>
             <div><dt><kbd>?</kbd></dt><dd>This help</dd></div>
           </dl>
-          <p className="gb-modal-sub">On a Mac, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>.</p>
+          <p className="gb-modal-sub">On a Mac or an iPad, use <kbd>⌘</kbd> instead of <kbd>Ctrl</kbd>.</p>
         </section>
       </div>
       <div className="gb-modal-foot">
