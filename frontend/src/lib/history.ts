@@ -16,7 +16,7 @@ export class History<T> {
 
   push(entry: HistoryEntry<T>) {
     this.future = []
-    const last = this.past.at(-1)
+    const last = this.past[this.past.length - 1] as HistoryEntry<T> | undefined // not .at(): Safari before 15.4
     if (entry.group && last?.group === entry.group) {
       // Undo the newest part first; redo in the original order.
       this.past[this.past.length - 1] = {

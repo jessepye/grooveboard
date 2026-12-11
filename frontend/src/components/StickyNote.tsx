@@ -4,6 +4,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { LIMITS, type Item, type Sticky } from '@grooveboard/shared'
+import type { Pointers } from '../lib/pointers'
 import type { BoardSession } from '../realtime/session'
 import { Icon } from './Icon'
 import { useItemDrag } from './useItemDrag'
@@ -14,6 +15,7 @@ interface StickyNoteProps {
   page: number
   session: BoardSession
   scale: number
+  pointers: Pointers
   selected: boolean
   /** Part of a selection of several items (the move tool's box shows around them all). */
   grouped?: boolean
@@ -26,12 +28,12 @@ interface StickyNoteProps {
   onSelect(id: string | null): void
 }
 
-export function StickyNote({ item, page, session, scale, selected, grouped, joinsSelection, eraseOnTap, autoEdit, onSelect }: StickyNoteProps) {
+export function StickyNote({ item, page, session, scale, pointers, selected, grouped, joinsSelection, eraseOnTap, autoEdit, onSelect }: StickyNoteProps) {
   const [editing, setEditing] = useState(autoEdit)
   const textRef = useRef<HTMLTextAreaElement>(null)
   const before = useRef<Item | null>(null)
   const { dragging, handlers } = useItemDrag({
-    item, page, session, scale,
+    item, page, session, scale, pointers,
     onTap: () => setEditing(true),
   })
 
@@ -77,6 +79,9 @@ export function StickyNote({ item, page, session, scale, selected, grouped, join
       aria-label={item.text ? `Sticky note: ${item.text}` : 'Empty sticky note'}
       {...handlers}
       onPointerDown={e => {
+        // A pinch, a hand resting on the screen, or a finger after a stylus: left to the
+        // page, which moves the view (or ignores it).
+        if (pointers.pans(e)) return
         if (eraseOnTap) {
           e.stopPropagation()
           session.remove(page, [item.id])

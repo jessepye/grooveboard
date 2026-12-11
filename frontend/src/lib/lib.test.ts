@@ -3,6 +3,7 @@ import { boardIdFromPath, boardPath } from './route'
 import { loadPrefs, savePrefs, rememberBoard, recentBoards, forgetBoard } from './prefs'
 import { History } from './history'
 import { distToSegment, hitItem, appendPoint, roundCoord } from './geometry'
+import { Pointers } from './pointers'
 import type { Shape, Stroke } from '@grooveboard/shared'
 
 const BOARD = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
@@ -153,5 +154,55 @@ describe('geometry', () => {
     expect(appendPoint(pts, 12.345, 10, 1)).toBe(true)
     expect(pts).toEqual([10, 10, 12.3, 10])
     expect(roundCoord(1.25)).toBe(1.3)
+  })
+})
+
+describe('pointers', () => {
+  const touch = (pointerId: number, isPrimary = false) => ({ pointerId, pointerType: 'touch', isPrimary })
+  const pen = { pointerId: 9, pointerType: 'pen' }
+
+  it('tells a pinch, a resting hand and a finger after a stylus from a finger that draws', () => {
+    const p = new Pointers()
+    p.down(touch(1, true))
+    expect(p.pans(touch(1))).toBe(false) // one finger draws
+    p.down(touch(2))
+    expect(p.touches).toBe(2)
+    expect(p.pans(touch(2))).toBe(true) // a second finger pinches
+    p.up(touch(2))
+    p.up(touch(1))
+    p.down(pen)
+    expect(p.penDown).toBe(true)
+    p.down(touch(3, true))
+    expect(p.pans(touch(3))).toBe(true) // a hand resting while the pen draws
+    p.up(pen)
+    p.up(touch(3))
+    expect(p.penDown).toBe(false)
+    expect(p.pans(touch(4, true))).toBe(true) // fingers only move the view after a stylus
+    expect(p.pans({ pointerId: 1, pointerType: 'mouse' })).toBe(false)
+  })
+
+  it('forgets fingers that were lifted unseen once a new touch begins', () => {
+    const p = new Pointers()
+    p.down(touch(1, true))
+    p.down(touch(2))
+    p.down(touch(3, true))
+    expect(p.touches).toBe(1)
+  })
+
+  it('follows the pointers on the window before what they land on hears of them', () => {
+    const p = new Pointers()
+    const stop = p.listen(window)
+    let seen = -1
+    const onDown = () => (seen = p.touches)
+    document.body.addEventListener('pointerdown', onDown)
+    const fire = (type: string, init: PointerEventInit) => document.body.dispatchEvent(new PointerEvent(type, { bubbles: true, ...init }))
+    fire('pointerdown', { pointerId: 1, pointerType: 'touch', isPrimary: true })
+    expect(seen).toBe(1)
+    fire('pointercancel', { pointerId: 1, pointerType: 'touch' })
+    expect(p.touches).toBe(0)
+    stop()
+    fire('pointerdown', { pointerId: 2, pointerType: 'pen' })
+    expect(p.penDown).toBe(false)
+    document.body.removeEventListener('pointerdown', onDown)
   })
 })

@@ -5,7 +5,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, pageItems, type Background } from '@grooveboard/shared'
-import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
+import { DEFAULT_SETTINGS, STICKY_COLORS, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
+import { Pointers } from '../lib/pointers'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
@@ -13,7 +14,7 @@ import { BoardsDrawer } from './BoardsDrawer'
 import { HelpModal } from './HelpModal'
 import { RoomFull, Toast } from './Notices'
 import { PageNav, ZoomControl } from './PageControls'
-import { TOOLS } from './constants'
+import { SIZE_RANGE, TOOLS } from './constants'
 import { PageSurface } from './PageSurface'
 import { SettingsModal } from './SettingsModal'
 import { ShareModal } from './ShareModal'
@@ -33,6 +34,17 @@ interface WhiteboardProps {
 
 const SETTINGS_KEY = 'grooveboard:tools'
 
+/** Saved sizes, each kept within its slider's range (ranges can shrink: stamps once went to 160). */
+function loadSizes(saved: Partial<Record<SizeTool, unknown>> = {}): Record<SizeTool, number> {
+  const sizes = { ...DEFAULT_SETTINGS.sizes }
+  for (const tool of Object.keys(SIZE_RANGE) as SizeTool[]) {
+    const [min, max] = SIZE_RANGE[tool]
+    const v = saved[tool]
+    if (typeof v === 'number' && Number.isFinite(v)) sizes[tool] = Math.min(max, Math.max(min, v))
+  }
+  return sizes
+}
+
 function loadToolSettings(): ToolSettings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<ToolSettings> | null
@@ -45,7 +57,7 @@ function loadToolSettings(): ToolSettings {
         stickyColor: STICKY_COLORS.some(c => c.value === saved.stickyColor) ? saved.stickyColor! : DEFAULT_SETTINGS.stickyColor,
         stamp: STAMP_KINDS.includes(saved.stamp!) ? saved.stamp! : DEFAULT_SETTINGS.stamp,
         shapeFill: saved.shapeFill === true,
-        sizes: { ...DEFAULT_SETTINGS.sizes, ...saved.sizes },
+        sizes: loadSizes(saved.sizes),
       }
     }
   } catch {
@@ -66,10 +78,12 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   const [following, setFollowing] = useState<string | null>(null)
   const [panel, setPanel] = useState<'share' | 'settings' | 'boards' | 'help' | null>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
+  const [pointers] = useState(() => new Pointers())
+  useEffect(() => pointers.listen(window), [pointers])
   const { board, status } = snapshot
   const pages = Math.max(1, board.meta.pages)
   const page = Math.min(pageWanted, pages - 1)
-  const zoom = useZoom(wrapRef, prefs.toolbar)
+  const zoom = useZoom(wrapRef, prefs.toolbar, pointers)
   const { scale, padding } = zoom
 
   useEffect(() => {
@@ -168,7 +182,14 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   const closePanel = useCallback(() => setPanel(null), [])
 
   return (
-    <div className="gb-board">
+    <div
+      className="gb-board"
+      onContextMenu={e => {
+        // No browser menu over the board (a right click, a long press on a touch screen,
+        // a stylus button), except on text and links, where copy and paste are wanted.
+        if (!(e.target instanceof Element && e.target.closest('input, textarea, a'))) e.preventDefault()
+      }}
+    >
       <div
         className="gb-canvas-wrap"
         ref={wrapRef}
@@ -191,6 +212,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
             selection={selection}
             onSelect={setSelection}
             scrollRef={wrapRef}
+            pointers={pointers}
           />
         </div>
       </div>

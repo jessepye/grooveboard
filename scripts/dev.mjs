@@ -1,10 +1,14 @@
 // npm run dev: the realtime service (port 3001, boards kept in memory) and the
 // frontend (Vite, port 5173) together. Ctrl+C stops both.
+//
+// npm run dev -- --host: the same, reachable from a phone or tablet on the same Wi-Fi
+// (Vite prints the address to open; the service already listens on every network).
 import { spawn } from 'node:child_process'
 
+const viteArgs = process.argv.slice(2)
 const procs = [
   ['service', ['run', 'dev', '-w', '@grooveboard/backend']],
-  ['web', ['run', 'dev', '-w', '@grooveboard/frontend']],
+  ['web', ['run', 'dev', '-w', '@grooveboard/frontend', ...(viteArgs.length ? ['--', ...viteArgs] : [])]],
 ].map(([name, args]) => {
   const child = spawn(process.platform === 'win32' ? 'npm.cmd' : 'npm', args, { stdio: ['inherit', 'pipe', 'pipe'] })
   const prefix = `[${name}] `

@@ -3,6 +3,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { LIMITS, type Item, type TextBox } from '@grooveboard/shared'
+import type { Pointers } from '../lib/pointers'
 import type { BoardSession } from '../realtime/session'
 import { Icon } from './Icon'
 import { useItemDrag } from './useItemDrag'
@@ -12,6 +13,7 @@ interface TextItemProps {
   page: number
   session: BoardSession
   scale: number
+  pointers: Pointers
   selected: boolean
   /** Part of a selection of several items (the move tool's box shows around them all). */
   grouped?: boolean
@@ -25,12 +27,12 @@ interface TextItemProps {
   onSelect(id: string | null): void
 }
 
-export function TextItem({ item, page, session, scale, selected, grouped, joinsSelection, eraseOnTap, draft, onDraftDone, onSelect }: TextItemProps) {
+export function TextItem({ item, page, session, scale, pointers, selected, grouped, joinsSelection, eraseOnTap, draft, onDraftDone, onSelect }: TextItemProps) {
   const [editing, setEditing] = useState(!!draft)
   const [draftText, setDraftText] = useState('')
   const textRef = useRef<HTMLTextAreaElement>(null)
   const before = useRef<Item | null>(null)
-  const { dragging, handlers } = useItemDrag({ item, page, session, scale, onTap: () => setEditing(true) })
+  const { dragging, handlers } = useItemDrag({ item, page, session, scale, pointers, onTap: () => setEditing(true) })
   const text = draft ? draftText : item.text
   const lines = text.split('\n')
 
@@ -71,6 +73,9 @@ export function TextItem({ item, page, session, scale, selected, grouped, joinsS
       {...handlers}
       onPointerDown={e => {
         if (draft) return e.stopPropagation()
+        // A pinch, a hand resting on the screen, or a finger after a stylus: left to the
+        // page, which moves the view (or ignores it).
+        if (pointers.pans(e)) return
         if (eraseOnTap) {
           e.stopPropagation()
           session.remove(page, [item.id])

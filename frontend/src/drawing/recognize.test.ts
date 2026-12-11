@@ -39,6 +39,12 @@ function polyline(corners: [number, number][], { step = 6, jitter = 2 } = {}) {
 
 const box = (x1: number, y1: number, x2: number, y2: number): [number, number][] => [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1 + 4]]
 
+/** Corners turned by `deg` degrees around (cx, cy). */
+function turned(corners: [number, number][], deg: number, cx: number, cy: number): [number, number][] {
+  const a = (deg * Math.PI) / 180
+  return corners.map(([x, y]) => [cx + (x - cx) * Math.cos(a) - (y - cy) * Math.sin(a), cy + (x - cx) * Math.sin(a) + (y - cy) * Math.cos(a)])
+}
+
 describe('recognizeShape', () => {
   it('straightens a wobbly line, keeping where it started and ended', () => {
     const r = recognizeShape(polyline([[100, 100], [400, 180]], { jitter: 3 }))
@@ -84,6 +90,53 @@ describe('recognizeShape', () => {
     arc(x1 + r, y1 + r, Math.PI)
     pts.push(x2 - r, y1)
     expect(recognizeShape(pts)?.shape).toBe('rect')
+  })
+
+  it('knows a box drawn a little off level, and snaps it level', () => {
+    const r = recognizeShape(polyline(turned(box(100, 120, 400, 300), 9, 250, 210)))
+    expect(r?.shape).toBe('rect')
+    // Level, the size it was drawn and where it was drawn.
+    expect(r!.x2 - r!.x1).toBeCloseTo(300, -1)
+    expect(r!.y2 - r!.y1).toBeCloseTo(180, -1)
+    expect((r!.x1 + r!.x2) / 2).toBeCloseTo(250, -1)
+    expect((r!.y1 + r!.y2) / 2).toBeCloseTo(210, -1)
+  })
+
+  it('knows a box whose lines run on past the corners', () => {
+    // Each side drawn past its corner, then back to start the next one.
+    const r = recognizeShape(polyline([
+      [100, 120], [420, 118], [402, 104], [398, 318], [412, 300], [84, 302], [102, 316], [101, 110],
+    ], { jitter: 3 }))
+    expect(r?.shape).toBe('rect')
+    expect(r!.x1).toBeCloseTo(100, -1)
+    expect(r!.y1).toBeCloseTo(120, -1)
+    expect(r!.x2).toBeCloseTo(400, -1)
+    expect(r!.y2).toBeCloseTo(300, -1)
+  })
+
+  it('knows a long thin box, a small one and one with bowed sides', () => {
+    expect(recognizeShape(polyline(box(100, 100, 500, 150), { jitter: 3 }))?.shape).toBe('rect')
+    expect(recognizeShape(polyline(box(100, 100, 145, 135), { step: 4, jitter: 1.5 }))?.shape).toBe('rect')
+    const bowed: [number, number][] = [[100, 100], [250, 94], [400, 100], [407, 200], [400, 300], [250, 307], [100, 300], [94, 200], [100, 104]]
+    expect(recognizeShape(polyline(bowed, { jitter: 3 }))?.shape).toBe('rect')
+  })
+
+  it('does not make a box of shapes with slanted or extra sides', () => {
+    const notBoxes: Record<string, [number, number][]> = {
+      trapezoid: [[170, 100], [330, 100], [400, 260], [100, 260], [168, 104]],
+      parallelogram: [[170, 100], [410, 100], [340, 260], [100, 260], [168, 104]],
+      diamond: [[250, 100], [400, 200], [250, 300], [100, 200], [248, 103]],
+      'tilted too far': turned(box(100, 120, 400, 300), 25, 250, 210),
+      house: [[100, 180], [250, 80], [400, 180], [400, 340], [100, 340], [100, 184]],
+      'L-shaped outline': [[100, 100], [200, 100], [200, 250], [400, 250], [400, 350], [100, 350], [100, 104]],
+      'plus outline': [
+        [200, 100], [300, 100], [300, 200], [400, 200], [400, 300], [300, 300],
+        [300, 400], [200, 400], [200, 300], [100, 300], [100, 200], [200, 200], [200, 104],
+      ],
+    }
+    for (const [name, corners] of Object.entries(notBoxes)) {
+      expect(recognizeShape(polyline(corners))?.shape, name).not.toBe('rect')
+    }
   })
 
   it('leaves alone what is not a simple shape', () => {

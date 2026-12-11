@@ -13,6 +13,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [ ] Confirm the breaker's SNS email (if `NOTIFY_EMAIL` is set)
 - [ ] Activate the `project` cost allocation tag
 - [ ] Verify two people on different networks (one on a phone) can draw together
+- [ ] Try it on an iPad (Safari, with an Apple Pencil if there is one) and a touch-screen Chromebook: draw with a hand resting on the screen, pinch, tap a note and type with the on-screen keyboard, double-tap and hold still with the Pencil, rotate the screen
 - [ ] Run Actions → AWS breaker → `status` once, to see the estimates
 
 ---
@@ -65,11 +66,15 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - Metrics and tracing (logs are structured JSON already)
 - Images on the board
 - More page sizes (A4, square) from the prototype
+- Pressure-sensitive ink for styluses (Apple Pencil, Chromebook pens): strokes would carry a width per point
+- Installable app (web app manifest and icons): its own window on a Chromebook, full screen from an iPad's home screen
+- Touch-only ways to do what Shift does today (add to a selection, square shapes, turn in steps), for tablets without a keyboard
 
 ---
 
 ## Done
 
+- Tablets and Chromebooks (Dec 2026): a hand resting on the screen while a stylus draws no longer cancels the stroke, scrolls or zooms the page, or drags notes; a pen put down while a hand is drawing takes over; a pinch that starts on a note zooms without moving it or drawing; no browser menu on a long press or right click; a trackpad pinch anywhere on the board (Safari's gesture events too) zooms the board, not the whole site; a slightly wobbly finger tap opens a note; a fingertip near a thin line picks it with the move tool; a pen's eraser end erases; controls stay clear of the iPad home bar and notches; no stuck hover look, tap flash or Pencil magnifier on touch screens; the boards list's remove buttons show on touch screens. Stamps are 16 to 50 across (24 to start). Snapping a box is more forgiving: drawn a little off level (it snaps level), long and thin, small, with lines run on past the corners or a little slanted; trapezoids, parallelograms and a house outline stay as drawn
 - First deploy (Dec 2026): deploy role stack and `AWS_DEPLOY_ROLE_ARN` secret set up; `grooveboard.online` and `ws.grooveboard.online` live; GitHub Actions deploys every merge to `main`
 - Move tool works on groups (Dec 2026): drag a box to select, Shift+click to add or remove, drag to move, corners to resize, a handle to turn (rectangles, circles and stamps turned at an angle become fills; sticky notes and text stay upright). Ctrl+A selects the page. `update` now carries several items, so a group change is one message
 - Filled rectangles and circles (Dec 2026): Outline / Filled in the shape options; filled shapes are hit, selected and erased across their inside

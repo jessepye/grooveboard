@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createClock } from './clock'
-import { isBoardId, isItemId, newItemId } from './ids'
+import { isBoardId, isItemId, newBoardId, newItemId } from './ids'
 import { ANIMALS, ADJECTIVES, BOARD_PLACES, PEER_COLORS, boardTitle, defaultBoardTitle, isFriendlyName, isPeerColor, randomIdentity } from './names'
 
 describe('clock (a hybrid logical clock)', () => {
@@ -39,6 +39,21 @@ describe('ids', () => {
     expect(isBoardId(crypto.randomUUID())).toBe(true)
     expect(isBoardId('42')).toBe(false)
     expect(isBoardId('not-a-uuid-at-all-not-a-uuid-at-all-xx')).toBe(false)
+  })
+
+  it('makes random board ids without crypto.randomUUID (plain HTTP, older Safari)', () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
+    try {
+      const ids = Array.from({ length: 50 }, () => newBoardId())
+      expect(new Set(ids).size).toBe(50)
+      for (const id of ids) {
+        expect(isBoardId(id)).toBe(true)
+        expect(id[14]).toBe('4') // version 4
+        expect('89ab').toContain(id[19]) // RFC 4122 variant
+      }
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })
 
