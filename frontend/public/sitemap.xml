@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The site's pages for search engines. Each page here is also listed in vite.config.ts
+     (build inputs) and in the CloudFront router (infra/template.yaml); src/site/site.test.ts
+     checks that they agree. -->
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://grooveboard.online/</loc></url>
+  <url><loc>https://grooveboard.online/about</loc></url>
+  <url><loc>https://grooveboard.online/jamboard-alternative</loc></url>
+</urlset>

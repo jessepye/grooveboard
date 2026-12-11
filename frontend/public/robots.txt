@@ -1,0 +1,5 @@
+# Boards (/b/<id>) are private to whoever has the link: keep them out of search results.
+User-agent: *
+Disallow: /b/
+
+Sitemap: https://grooveboard.online/sitemap.xml

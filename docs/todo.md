@@ -24,6 +24,8 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [ ] Read-only share links
 - [ ] Export a page as PNG
 - [ ] QR code in the share dialog
+- [ ] Google Search Console: verify `grooveboard.online` (DNS record in Route 53) and submit `/sitemap.xml` (by hand)
+- [ ] Get listed where teachers look for Jamboard replacements (AlternativeTo, teacher communities, roundup posts)
 
 ---
 

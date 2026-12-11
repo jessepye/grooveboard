@@ -149,8 +149,9 @@ Resources:
         SigningBehavior: always
         SigningProtocol: sigv4
 
-  # Board addresses (/b/<id>) and any other path without a file extension get the app's
-  # index.html; www.<domain> redirects to <domain>.
+  # The plain pages (/about, /jamboard-alternative: frontend/vite.config.ts SITE_PAGES) get
+  # their own index.html; board addresses (/b/<id>) and any other path without a file
+  # extension get the app's; www.<domain> redirects to <domain>.
   SiteRouter:
     Type: AWS::CloudFront::Function
     Properties:
@@ -169,6 +170,12 @@ Resources:
               statusDescription: 'Moved Permanently',
               headers: { location: { value: 'https://' + host.slice(4) + req.uri } },
             };
+          }
+          var pages = { '/about': true, '/jamboard-alternative': true };
+          var path = req.uri.length > 1 ? req.uri.replace(/\/+$/, '') : req.uri;
+          if (pages[path]) {
+            req.uri = path + '/index.html';
+            return req;
           }
           var last = req.uri.split('/').pop();
           if (last.indexOf('.') === -1) req.uri = '/index.html';
