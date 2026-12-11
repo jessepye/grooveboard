@@ -115,6 +115,19 @@ describe('Whiteboard', () => {
     await act(() => vi.waitFor(() => expect(sentOfType('update').at(-1)).toMatchObject({ items: [{ id: 'sticky001', color: '#FFE066' }] })))
   })
 
+  it('keeps a saved stamp size within what the slider allows now', async () => {
+    localStorage.setItem('grooveboard:tools', JSON.stringify({ tool: 'stamp', sizes: { stamp: 160, pen: 6 } }))
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const page = screen.getByTestId('page')
+    fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.pointerUp(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    expect(sentOfType('add')).toMatchObject([{ items: [{ kind: 'stamp', size: 50 }] }])
+    await userEvent.keyboard('p')
+    await userEvent.click(screen.getByRole('button', { name: /^pen/i }))
+    expect(screen.getByRole('slider', { name: /size/i })).toHaveValue('6') // sizes in range stay as saved
+  })
+
   it('switches tools from the keyboard, but not while typing', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())

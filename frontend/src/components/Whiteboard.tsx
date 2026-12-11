@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, pageItems, type Background } from '@grooveboard/shared'
-import { DEFAULT_SETTINGS, STICKY_COLORS, type Tool, type ToolSettings } from '../drawing/gestures'
+import { DEFAULT_SETTINGS, STICKY_COLORS, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
 import { Pointers } from '../lib/pointers'
 import { rememberBoard, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
@@ -14,7 +14,7 @@ import { BoardsDrawer } from './BoardsDrawer'
 import { HelpModal } from './HelpModal'
 import { RoomFull, Toast } from './Notices'
 import { PageNav, ZoomControl } from './PageControls'
-import { TOOLS } from './constants'
+import { SIZE_RANGE, TOOLS } from './constants'
 import { PageSurface } from './PageSurface'
 import { SettingsModal } from './SettingsModal'
 import { ShareModal } from './ShareModal'
@@ -34,6 +34,17 @@ interface WhiteboardProps {
 
 const SETTINGS_KEY = 'grooveboard:tools'
 
+/** Saved sizes, each kept within its slider's range (ranges can shrink: stamps once went to 160). */
+function loadSizes(saved: Partial<Record<SizeTool, unknown>> = {}): Record<SizeTool, number> {
+  const sizes = { ...DEFAULT_SETTINGS.sizes }
+  for (const tool of Object.keys(SIZE_RANGE) as SizeTool[]) {
+    const [min, max] = SIZE_RANGE[tool]
+    const v = saved[tool]
+    if (typeof v === 'number' && Number.isFinite(v)) sizes[tool] = Math.min(max, Math.max(min, v))
+  }
+  return sizes
+}
+
 function loadToolSettings(): ToolSettings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<ToolSettings> | null
@@ -46,7 +57,7 @@ function loadToolSettings(): ToolSettings {
         stickyColor: STICKY_COLORS.some(c => c.value === saved.stickyColor) ? saved.stickyColor! : DEFAULT_SETTINGS.stickyColor,
         stamp: STAMP_KINDS.includes(saved.stamp!) ? saved.stamp! : DEFAULT_SETTINGS.stamp,
         shapeFill: saved.shapeFill === true,
-        sizes: { ...DEFAULT_SETTINGS.sizes, ...saved.sizes },
+        sizes: loadSizes(saved.sizes),
       }
     }
   } catch {

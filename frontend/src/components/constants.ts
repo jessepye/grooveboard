@@ -1,6 +1,6 @@
 // Shared by the components (kept apart so component files only export components).
 
-import type { Tool } from '../drawing/gestures'
+import type { SizeTool, Tool } from '../drawing/gestures'
 
 export const COLORS = [
   { name: 'Ink', value: '#2A2118' },
@@ -12,6 +12,13 @@ export const COLORS = [
   { name: 'Grape', value: '#8B6CD9' },
   { name: 'Bubblegum', value: '#F08AB8' },
 ]
+
+/** What each tool's size slider goes from and to, in page units (the page is 1100 × 850).
+ * A stamp's size is its width: past 50 a stamp stops marking something and starts
+ * covering the page. */
+export const SIZE_RANGE: Record<SizeTool, [number, number]> = {
+  pen: [1, 20], highlighter: [2, 20], eraser: [2, 30], shape: [1, 20], text: [12, 72], stamp: [16, 50],
+}
 
 export const TOOLS: { id: Tool; label: string; key: string }[] = [
   { id: 'select', label: 'Move', key: 'V' },

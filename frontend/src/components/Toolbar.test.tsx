@@ -117,6 +117,8 @@ describe('Toolbar', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'stamp', stamp: 'star' }))
     await userEvent.click(screen.getByRole('button', { name: /mint/i }))
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ colors: expect.objectContaining({ stamp: '#5DD0A8' }) }))
+    await userEvent.click(screen.getByRole('button', { name: /^stamp/i }))
+    expect(screen.getByRole('slider', { name: /size/i })).toHaveAttribute('max', '50')
   })
 
   it('asks for a second tap before clearing the page', async () => {
