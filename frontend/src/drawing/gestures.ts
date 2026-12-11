@@ -45,7 +45,7 @@ export const DEFAULT_SETTINGS: ToolSettings = {
   stamp: 'star',
   colors: { pen: '#2A2118', highlighter: '#F8E16C', shape: '#2A2118', text: '#2A2118', stamp: '#FFB23F' },
   stickyColor: '#FFE066',
-  sizes: { pen: 4, highlighter: 5, eraser: 8, shape: 4, text: 28, stamp: 48 },
+  sizes: { pen: 4, highlighter: 5, eraser: 8, shape: 4, text: 28, stamp: 24 },
 }
 
 /** What a gesture needs from the board: BoardSession plus the current page. */

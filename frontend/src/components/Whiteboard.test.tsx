@@ -128,6 +128,16 @@ describe('Whiteboard', () => {
     expect(screen.getByRole('slider', { name: /size/i })).toHaveValue('6') // sizes in range stay as saved
   })
 
+  it('places stamps small by default', () => {
+    localStorage.setItem('grooveboard:tools', JSON.stringify({ tool: 'stamp' }))
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    const page = screen.getByTestId('page')
+    fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    fireEvent.pointerUp(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    expect(sentOfType('add')).toMatchObject([{ items: [{ kind: 'stamp', size: 24 }] }])
+  })
+
   it('switches tools from the keyboard, but not while typing', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())
