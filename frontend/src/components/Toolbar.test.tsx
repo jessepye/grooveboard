@@ -3,7 +3,8 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { Toolbar } from './Toolbar'
-import { DEFAULT_SETTINGS, type ToolSettings } from '../drawing/gestures'
+import { COLORS } from './constants'
+import { DEFAULT_SETTINGS, STICKY_COLORS, type ToolSettings } from '../drawing/gestures'
 
 function Harness({ onClear = () => {}, spy, initial = {} }: { onClear?: () => void; spy?: (s: ToolSettings) => void; initial?: Partial<ToolSettings> }) {
   const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS, ...initial })
@@ -119,6 +120,17 @@ describe('Toolbar', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ colors: expect.objectContaining({ stamp: '#5DD0A8' }) }))
     await userEvent.click(screen.getByRole('button', { name: /^stamp/i }))
     expect(screen.getByRole('slider', { name: /size/i })).toHaveAttribute('max', '50')
+  })
+
+  it('has colors to fill two whole rows, the defaults among them', () => {
+    // The color menu shows two rows of six (sticky notes: two of four), the width of the menu.
+    expect(COLORS).toHaveLength(12)
+    expect(STICKY_COLORS).toHaveLength(8)
+    for (const list of [COLORS, STICKY_COLORS]) {
+      expect(new Set(list.map(c => c.value)).size).toBe(list.length)
+      expect(new Set(list.map(c => c.name)).size).toBe(list.length)
+    }
+    for (const value of Object.values(DEFAULT_SETTINGS.colors)) expect(COLORS.map(c => c.value)).toContain(value)
   })
 
   it('asks for a second tap before clearing the page', async () => {

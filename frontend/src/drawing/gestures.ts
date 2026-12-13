@@ -533,10 +533,13 @@ export function itemBounds(item: Item): { x: number; y: number; w: number; h: nu
   }
 }
 
+/** Shown in two rows of four, warm colors above and cool ones below. */
 export const STICKY_COLORS = [
   { name: 'Lemon', value: '#FFE066' },
   { name: 'Mango', value: '#FFB23F' },
+  { name: 'Coral', value: '#FF8F70' },
   { name: 'Bubblegum', value: '#F08AB8' },
+  { name: 'Lime', value: '#B8E07A' },
   { name: 'Mint', value: '#5DD0A8' },
   { name: 'Sky', value: '#4FB3E8' },
   { name: 'Lavender', value: '#C9A8F0' },

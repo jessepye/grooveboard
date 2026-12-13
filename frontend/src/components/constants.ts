@@ -2,15 +2,21 @@
 
 import type { SizeTool, Tool } from '../drawing/gestures'
 
+/** Shown in two rows of six (`.gb-swatches`): each column is a family, the strong color
+ * above (good for writing) and the light one below (good for highlighting and filling). */
 export const COLORS = [
   { name: 'Ink', value: '#2A2118' },
   { name: 'Tomato', value: '#F25B3A' },
   { name: 'Mango', value: '#FFB23F' },
+  { name: 'Forest', value: '#2F8A57' },
+  { name: 'Navy', value: '#2F5DA8' },
+  { name: 'Grape', value: '#8B6CD9' },
+  { name: 'Stone', value: '#9A938A' },
+  { name: 'Bubblegum', value: '#F08AB8' },
   { name: 'Lemon', value: '#F8E16C' },
   { name: 'Mint', value: '#5DD0A8' },
   { name: 'Sky', value: '#4FB3E8' },
-  { name: 'Grape', value: '#8B6CD9' },
-  { name: 'Bubblegum', value: '#F08AB8' },
+  { name: 'Lavender', value: '#C9A8F0' },
 ]
 
 /** What each tool's size slider goes from and to, in page units (the page is 1100 × 850).
