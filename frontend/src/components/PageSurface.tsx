@@ -1,5 +1,6 @@
 // One page of the board: the paper, two canvases (saved ink below, ink being drawn
-// above), sticky notes and text on top, and other people's cursors.
+// above), sticky notes and text on top, other people's cursors, and a note while the
+// board is on its way (when this device has no copy of it to show meanwhile).
 //
 // Pointer input becomes gestures (drawing/gestures.ts). Touch: one finger draws, two
 // fingers pinch-zoom and pan (useZoom); once a pen (stylus) has been used, fingers
@@ -17,6 +18,7 @@ import { groupBounds } from '../drawing/transform'
 import type { Pointers } from '../lib/pointers'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { Icon } from './Icon'
+import { BoardLoading } from './Notices'
 import { StickyNote } from './StickyNote'
 import { TextItem } from './TextItem'
 
@@ -337,6 +339,8 @@ export function PageSurface(props: PageSurfaceProps) {
   const eraseOnTap = settings.tool === 'eraser' && settings.eraserMode === 'stroke'
   const passThrough = settings.tool === 'laser' || (settings.tool === 'eraser' && settings.eraserMode === 'pixel')
   const peers = new Map<string, Peer>(snapshot.peers.map(p => [p.id, p]))
+  // Nothing to show yet: the board is on its way (or waits for the connection).
+  const loading = snapshot.copy === 'none' && (snapshot.status === 'connecting' || snapshot.status === 'offline')
 
   return (
     <div className="gb-page-sizer" style={{ width: PAGE_WIDTH * scale, height: PAGE_HEIGHT * scale }}>
@@ -406,6 +410,7 @@ export function PageSurface(props: PageSurfaceProps) {
           )
         })}
       </div>
+      {loading && <BoardLoading offline={snapshot.status === 'offline'} />}
     </div>
   )
 }

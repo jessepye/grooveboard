@@ -5,7 +5,8 @@
 import { isBoardId, newBoardId } from '@grooveboard/shared'
 import { creatorKeys } from './creatorKeys'
 
-export type Route = { kind: 'home' } | { kind: 'board'; id: string }
+/** `fresh`: a board started just now, so it is empty (nothing to wait for). */
+export type Route = { kind: 'home' } | { kind: 'board'; id: string; fresh?: true }
 
 export const HOME_PATH = '/'
 export const NEW_BOARD_PATH = '/new'
@@ -44,10 +45,10 @@ export function currentRoute(): Route {
   const id = boardIdFromPath(pathname)
   if (id) return { kind: 'board', id }
   if (isNewBoardPath(pathname)) {
-    const fresh = newBoardId()
-    creatorKeys.make(fresh)
-    window.history.replaceState(null, '', boardPath(fresh))
-    return { kind: 'board', id: fresh }
+    const id = newBoardId()
+    creatorKeys.make(id)
+    window.history.replaceState(null, '', boardPath(id))
+    return { kind: 'board', id, fresh: true }
   }
   return { kind: 'home' }
 }

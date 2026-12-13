@@ -33,15 +33,16 @@ export function App({ account = appAccount() }: { account?: Account }) {
     account.prefsChanged(prefs)
   }, [prefs, account])
 
-  const open = useCallback((id: string) => {
-    window.history.pushState(null, '', boardPath(id))
-    setRoute({ kind: 'board', id })
+  const show = useCallback((board: { id: string; fresh?: true }) => {
+    window.history.pushState(null, '', boardPath(board.id))
+    setRoute({ kind: 'board', ...board })
   }, [])
+  const open = useCallback((id: string) => show({ id }), [show])
   const newBoard = useCallback(() => {
     const id = newBoardId()
     account.startBoard(id) // its creator key: so this account (or the next to sign in here) owns it
-    open(id)
-  }, [open, account])
+    show({ id, fresh: true })
+  }, [show, account])
   const home = useCallback(() => {
     window.history.pushState(null, '', HOME_PATH)
     setRoute({ kind: 'home' })
@@ -52,7 +53,7 @@ export function App({ account = appAccount() }: { account?: Account }) {
   }
   return (
     <BoardScreen
-      key={route.id} boardId={route.id} prefs={prefs} onPrefs={setPrefs} boards={account.boards}
+      key={route.id} boardId={route.id} fresh={route.fresh} prefs={prefs} onPrefs={setPrefs} boards={account.boards}
       creatorKey={account.creatorKey(route.id)}
       onOpenBoard={open} onNewBoard={newBoard} onHome={home}
     />
@@ -61,6 +62,8 @@ export function App({ account = appAccount() }: { account?: Account }) {
 
 interface BoardScreenProps {
   boardId: string
+  /** Started just now: empty. */
+  fresh?: boolean
   prefs: Prefs
   onPrefs(prefs: Prefs): void
   boards: BoardList
@@ -70,10 +73,12 @@ interface BoardScreenProps {
   onHome(): void
 }
 
-function BoardScreen({ boardId, prefs, onPrefs, boards, creatorKey, onOpenBoard, onNewBoard, onHome }: BoardScreenProps) {
-  // The key as the board opened: claiming it later doesn't open the board again.
+function BoardScreen({ boardId, fresh = false, prefs, onPrefs, boards, creatorKey, onOpenBoard, onNewBoard, onHome }: BoardScreenProps) {
+  // The key as the board opened: claiming it later doesn't open the board again. The same
+  // for being new.
   const [key] = useState(creatorKey)
-  const { session, snapshot } = useBoardSession(boardId, prefs, key)
+  const [started] = useState(fresh)
+  const { session, snapshot } = useBoardSession(boardId, prefs, key, started)
   return (
     <Whiteboard
       boardId={boardId} session={session} snapshot={snapshot} prefs={prefs} boards={boards}

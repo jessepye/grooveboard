@@ -114,6 +114,16 @@ button:disabled { cursor: default; }
 .gb-page.bg-dots { background-image: radial-gradient(var(--gb-line) 1.2px, transparent 1.2px); background-size: 24px 24px; }
 .gb-page.bg-lines { background-image: linear-gradient(to bottom, transparent 31px, var(--gb-line) 32px); background-size: 100% 32px; }
 .gb-page canvas { position: absolute; left: 0; top: 0; }
+/* The board on its way, with no copy of it on this device: over the middle of the page, at
+   screen size. Drawing goes on underneath. */
+.gb-page-loading {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: max-content; max-width: calc(100% - 24px);
+  display: flex; align-items: center; gap: 10px; padding: 10px 16px;
+  background: var(--gb-paper); border: var(--gb-stroke); border-radius: var(--gb-radius-lg); box-shadow: var(--gb-shadow-md);
+  font-size: 14px; font-weight: 600; color: var(--gb-ink-soft); pointer-events: none; animation: gb-fade .25s ease;
+}
+.gb-spinner { width: 16px; height: 16px; flex-shrink: 0; border-radius: 50%; border: 2.5px solid var(--gb-line); border-top-color: var(--gb-accent); animation: gb-spin .8s linear infinite; }
+@keyframes gb-spin { to { transform: rotate(360deg); } }
 .gb-page canvas.gb-overlay { pointer-events: none; }
 .gb-page.tool-pen, .gb-page.tool-highlighter, .gb-page.tool-shape, .gb-page.tool-stamp { cursor: crosshair; }
 .gb-page.tool-eraser { cursor: cell; }

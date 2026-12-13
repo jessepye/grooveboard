@@ -5,6 +5,11 @@
 // Joining: open the WebSocket → hello → welcome (who's here) → state, in chunks (the
 // board). Changes that arrive before the last chunk are held and applied after it.
 //
+// Joining takes a second or two, so meanwhile the board shows this device's copy from
+// last time (lib/boardCopies.ts), if it has one: most boards haven't changed since. The
+// service's copy replaces it on joining, like after being offline (below), and the copy
+// is kept up to date while connected, so it is the board as the service has it.
+//
 // Your changes show at once, and go to the service right away when connected. While not
 // connected they wait in the outbox; on (re)joining, the board is rebuilt from the
 // service's copy plus the outbox, so deletions made by others while you were away are
@@ -23,6 +28,7 @@ import {
   type BoardMeta, type BoardOp, type BoardState, type ClientMessage, type Clock,
   type Item, type LiveInk, type Peer, type ServerMessage,
 } from '@grooveboard/shared'
+import type { BoardCopies } from '../lib/boardCopies'
 import { History } from '../lib/history'
 import { LASER_FADE_MS } from '../drawing/render'
 
@@ -40,6 +46,11 @@ export type Change = Exclude<BoardOp, { type: 'load' }>
 /** 'deleted': the board is in its owner's trash, or deleted for good. */
 export type Status = 'connecting' | 'live' | 'offline' | 'room-full' | 'deleted'
 export type Notice = { kind: 'board-full' } | { kind: 'unavailable' }
+/** Where the board on screen came from: 'none' yet (the service's copy is on its way, and
+ * this device has none), 'saved' (this device's copy from last time, until the service's
+ * arrives), or 'current' (the service's, kept up to date; a new board is 'current' from
+ * the start, as it is empty). */
+export type Copy = 'none' | 'saved' | 'current'
 
 export interface CursorInfo {
   page: number
@@ -74,6 +85,7 @@ export interface SessionSnapshot {
   /** Changes not yet sent. */
   pending: number
   notice: Notice | null
+  copy: Copy
 }
 
 export interface SessionOptions {
@@ -84,6 +96,10 @@ export interface SessionOptions {
   /** The creator key, for a board started on this browser and not claimed yet
    * (lib/creatorKeys.ts): the first hello starts the board with it. */
   creatorKey?: string
+  /** This device's copies of boards: the board shows at once from its copy. */
+  copies?: BoardCopies
+  /** A board just started: it is empty, so there's nothing to wait for. */
+  fresh?: boolean
   socket?: (url: string) => SocketLike
 }
 
@@ -96,6 +112,7 @@ const PING_MS = 5 * 60_000 // API Gateway closes connections after 10 idle minut
 const RESEND_WINDOW_MS = 5000
 const LIVE_STALE_MS = 3000
 const BYTES_PER_MESSAGE = 100_000
+const SAVE_COPY_MS = 3000 // this device's copy of the board is saved at most every…
 
 type Edit = { group?: string }
 
@@ -126,11 +143,14 @@ export class BoardSession {
   private liveBuffer = new Map<string, { page: number; ink: LiveInk }>()
   private liveTimer: ReturnType<typeof setTimeout> | null = null
   private liveSentAt = 0
+  private saveTimer: ReturnType<typeof setTimeout> | null = null
+  /** The service's copy of the board has arrived, at least once. */
+  private loaded = false
 
   constructor(private opts: SessionOptions) {
     this.snap = {
       board: emptyBoard(), status: 'connecting', me: null, peers: [], cursors: {}, live: {},
-      canUndo: false, canRedo: false, pending: 0, notice: null,
+      canUndo: false, canRedo: false, pending: 0, notice: null, copy: opts.fresh ? 'current' : 'none',
     }
   }
 
@@ -139,12 +159,14 @@ export class BoardSession {
   start() {
     this.stopped = false
     this.connect()
+    void this.showSaved()
     this.pingTimer = setInterval(() => this.sendNow({ type: 'ping' }), PING_MS)
     this.sweepTimer = setInterval(() => this.sweepLive(), 1000)
   }
 
   stop() {
     this.stopped = true
+    this.saveCopyNow()
     for (const t of [this.flushTimer, this.reconnectTimer, this.cursorTimer, this.liveTimer]) if (t) clearTimeout(t)
     for (const t of [this.pingTimer, this.sweepTimer]) if (t) clearInterval(t)
     this.flushTimer = this.reconnectTimer = this.cursorTimer = this.liveTimer = null
@@ -183,6 +205,7 @@ export class BoardSession {
 
   private set(patch: Partial<SessionSnapshot>) {
     this.snap = { ...this.snap, ...patch }
+    if (patch.board && this.joined) this.scheduleSave()
     this.listeners.forEach(l => l())
   }
 
@@ -210,6 +233,7 @@ export class BoardSession {
 
   private onClosed(ws: SocketLike) {
     if (ws !== this.ws) return
+    this.saveCopyNow() // the board as it was while connected
     this.ws = null
     this.joined = false
     // Changes sent just before the drop may not have arrived: send them again.
@@ -269,9 +293,50 @@ export class BoardSession {
       if (op) this.snap = { ...this.snap, board: applyOp(this.snap.board, op) }
     }
     this.joined = true
-    this.set({ status: 'live', notice: this.snap.notice?.kind === 'unavailable' ? null : this.snap.notice })
+    this.loaded = true
+    this.set({ status: 'live', copy: 'current', notice: this.snap.notice?.kind === 'unavailable' ? null : this.snap.notice })
     for (const msg of outbox) this.sendNow(msg)
     this.set({ pending: 0 })
+    this.saveCopy()
+  }
+
+  // ─── this device's copy ───────────────────────────────────────────────────
+
+  /** Shows this device's copy of the board until the service's arrives. */
+  private async showSaved() {
+    const saved = await this.opts.copies?.load(this.opts.boardId)
+    if (!saved || this.stopped || this.loaded || this.snap.copy === 'saved' || this.snap.status === 'deleted') return
+    for (const page of Object.values(saved.pages)) {
+      for (const item of Object.values(page)) {
+        this.clock.observe(item.t)
+        this.clock.observe(item.u)
+      }
+    }
+    // Changes made in the meantime go on top, as on joining.
+    this.flush()
+    let board = saved
+    for (const msg of this.outbox) {
+      const op = changeOf(msg)
+      if (op) board = applyOp(board, op)
+    }
+    this.set({ board, copy: 'saved' })
+  }
+
+  private scheduleSave() {
+    if (this.opts.copies && this.snap.status !== 'deleted') this.saveTimer ??= setTimeout(() => this.saveCopy(), SAVE_COPY_MS)
+  }
+
+  /** Saves this device's copy now, if it has changed (the page is being hidden or left). */
+  saveCopyNow() {
+    if (this.saveTimer) this.saveCopy()
+  }
+
+  /** Only while connected: the copy is the board as the service has it (with your
+   * changes, just sent). Changes made offline aren't in it: they may never get there. */
+  private saveCopy() {
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    this.saveTimer = null
+    if (this.joined && this.snap.status !== 'deleted') void this.opts.copies?.save(this.opts.boardId, this.snap.board)
   }
 
   private applyRemote(msg: ServerMessage, notify = true) {
@@ -344,9 +409,13 @@ export class BoardSession {
         this.set({ status: 'room-full' })
         return
       case 'board-deleted':
-        // Nothing to keep trying: changes not sent can't go anywhere either.
+        // Nothing to keep trying: changes not sent can't go anywhere either. No copy to
+        // keep: nobody can open it now.
         this.outbox = []
         this.sentLog = []
+        if (this.saveTimer) clearTimeout(this.saveTimer)
+        this.saveTimer = null
+        void this.opts.copies?.remove(this.opts.boardId)
         this.set({ status: 'deleted', pending: 0, peers: [], cursors: {}, live: {} })
         return
       case 'unavailable':

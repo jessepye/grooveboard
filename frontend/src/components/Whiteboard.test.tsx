@@ -2,12 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
-import { defaultBoardTitle } from '@grooveboard/shared'
+import { applyOp, defaultBoardTitle, emptyBoard } from '@grooveboard/shared'
 import { Whiteboard } from './Whiteboard'
-import { BoardSession } from '../realtime/session'
+import { BoardSession, type SessionOptions } from '../realtime/session'
 import { FakeSocket } from '../test/fakeSocket'
 import type { BoardList, Prefs } from '../lib/prefs'
-import { memoryBoards } from '../test/fakeServices'
+import { memoryBoards, memoryCopies } from '../test/fakeServices'
 import { useSessionSnapshot } from '../realtime/useBoardSession'
 
 const BOARD = '6f1c2a4e-8b3d-4c5e-9f70-112233445566'
@@ -53,6 +53,49 @@ describe('Whiteboard', () => {
     fireEvent.pointerDown(screen.getByTestId('page'), { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
     expect(screen.getByRole('status')).toHaveTextContent('Offline · not saved yet')
     expect(screen.getByRole('status')).toHaveAttribute('title', expect.stringMatching(/stay on this board/))
+  })
+
+  describe('while the board loads', () => {
+    /** Opens the board again, with these options. */
+    const reopen = (opts: Partial<SessionOptions>) => {
+      session.stop()
+      session = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: { name: PREFS.name, color: PREFS.color }, socket: url => new FakeSocket(url), ...opts })
+      session.start()
+      socket = FakeSocket.last!
+    }
+
+    it('says it is loading, after a moment, when this device has no copy of it', () => {
+      vi.useFakeTimers()
+      render(<Harness session={session} />)
+      expect(screen.queryByText('Loading the board…')).toBeNull() // a board that comes quickly never shows it
+      act(() => vi.advanceTimersByTime(500))
+      expect(screen.getByText('Loading the board…')).toBeInTheDocument()
+      act(() => socket.close()) // can't get there
+      expect(screen.getByText('Can’t connect. Trying again…')).toBeInTheDocument()
+      act(() => vi.advanceTimersByTime(1000)) // tries again…
+      act(() => FakeSocket.last!.join()) // …and it's here
+      expect(screen.queryByText(/Loading the board|Can’t connect/)).toBeNull()
+    })
+
+    it('shows the copy kept on this device, with nothing to say', async () => {
+      const copies = memoryCopies()
+      copies.kept.set(BOARD, applyOp(emptyBoard(), { type: 'add', page: 0, items: [{ id: 'sticky001', t: 1, u: 1, kind: 'sticky', x: 10, y: 10, color: '#FFE066', rot: 1, text: 'From last time' }] }))
+      reopen({ copies })
+      vi.useFakeTimers()
+      render(<Harness session={session} />)
+      await act(() => vi.advanceTimersByTimeAsync(1000))
+      expect(screen.getByDisplayValue('From last time')).toBeInTheDocument()
+      expect(screen.queryByText('Loading the board…')).toBeNull()
+      expect(screen.getByRole('status')).toHaveTextContent(/connecting/i) // the connection, and nothing else
+    })
+
+    it('says nothing on a board just started: it is empty', () => {
+      reopen({ fresh: true })
+      vi.useFakeTimers()
+      render(<Harness session={session} />)
+      act(() => vi.advanceTimersByTime(1000))
+      expect(screen.queryByText('Loading the board…')).toBeNull()
+    })
   })
 
   it('shows sticky notes from the board', () => {
