@@ -12,7 +12,7 @@ import type { Account } from '../account/account'
 import { useAccount, useBoards, useTrash } from '../account/useAccount'
 import { STICKY_COLORS } from '../drawing/gestures'
 import type { BoardList, RecentBoard } from '../lib/prefs'
-import { NEW_BOARD_PATH, boardPath, inPageClick } from '../lib/route'
+import { NEW_BOARD_PATH, boardPath, inPageClick, isSignInReturn } from '../lib/route'
 import { AccountModal, type AccountAction } from './AccountModal'
 import { Icon } from './Icon'
 import { LandingArt } from './LandingArt'
@@ -38,7 +38,8 @@ interface LandingProps {
 export function Landing({ account, me, onOpenBoard, onNewBoard }: LandingProps) {
   const { user, loaded, unsaved } = useAccount(account)
   const list = useBoards(account.boards)
-  const [modal, setModal] = useState<AccountAction | null>(null)
+  // Back from Google (/signed-in): the account dialog finishes signing in.
+  const [modal, setModal] = useState<AccountAction | null>(() => (isSignInReturn() ? 'google' : null))
   const signedIn = user !== null
 
   useEffect(() => {

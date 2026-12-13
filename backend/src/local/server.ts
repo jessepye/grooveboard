@@ -5,7 +5,8 @@
 //   ws://localhost:3001/?board=<uuid>     the realtime service (realtime/app.ts)
 //   http://localhost:3001/api/me          the accounts API (account/app.ts)
 //   http://localhost:3001/cognito/        a stand-in for Amazon Cognito (local/cognito.ts):
-//                                         sign-up codes are printed here, not emailed
+//                                         sign-up codes are printed here, not emailed, and
+//                                         /cognito/oauth2/... signs in with a pretend Google
 //
 // Like API Gateway it refuses a bad handshake with an HTTP status, caps messages at
 // 128 KB, and calls the app once per message. Set DYNAMODB_ENDPOINT (DynamoDB Local) and
@@ -80,14 +81,20 @@ export async function startLocalServer({
     }
     const isApi = url.pathname === '/api' || url.pathname.startsWith('/api/')
     const isCognito = url.pathname === '/cognito' || url.pathname === '/cognito/'
-    if (req.method === 'OPTIONS' && (isApi || isCognito)) {
+    const isSignInPage = !isCognito && url.pathname.startsWith('/cognito/')
+    if (req.method === 'OPTIONS' && (isApi || isCognito || isSignInPage)) {
       res.writeHead(204, cors).end()
       return
     }
     if (isCognito && req.method === 'POST') {
       const target = String(req.headers['x-amz-target'] ?? '').split('.').pop() ?? ''
-      const reply = cognito.handle(target, parseJson(await readBody(req)))
+      const reply = await cognito.handle(target, parseJson(await readBody(req)))
       res.writeHead(reply.status, { ...cors, 'content-type': 'application/x-amz-json-1.1' }).end(JSON.stringify(reply.body))
+      return
+    }
+    if (isSignInPage) {
+      const reply = await cognito.web(req.method ?? 'GET', url.pathname.slice('/cognito'.length), url.searchParams, await readBody(req), req.headers.cookie)
+      res.writeHead(reply.status, { ...cors, ...reply.headers }).end(reply.body)
       return
     }
     if (isApi) {

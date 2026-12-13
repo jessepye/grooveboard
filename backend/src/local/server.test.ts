@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import type { ServerMessage } from '@grooveboard/shared'
@@ -119,6 +120,98 @@ describe('local accounts (the stand-in for Cognito and the accounts API)', () =>
       .toBe('NotAuthorizedException')
     expect((await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })).body.__type)
       .toBe('NotAuthorizedException')
+  })
+
+  describe('Continue with Google (a pretend Google)', () => {
+    const claims = (t: string) => JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString('utf8'))
+    const verifier = 'v'.repeat(43)
+    const challenge = createHash('sha256').update(verifier).digest('base64url')
+    const back = 'http://localhost:5173/signed-in'
+
+    /** Goes to "Google" as the browser would; returns where it is sent back to, and any cookie. */
+    async function google(base: string, email: string, cookie = '') {
+      const q = new URLSearchParams({
+        response_type: 'code', client_id: 'local', redirect_uri: back, identity_provider: 'Google',
+        scope: 'openid email', state: 's1', code_challenge: challenge, code_challenge_method: 'S256',
+      })
+      let res = await fetch(`${base}/cognito/oauth2/authorize?${q}`, { redirect: 'manual', headers: { cookie } })
+      if (res.status === 200) {
+        expect(await res.text()).toContain('Pretend Google')
+        q.set('email', email)
+        res = await fetch(`${base}/cognito/pretend-google?${q}`, { redirect: 'manual' })
+      }
+      expect(res.status).toBe(302)
+      return { to: new URL(res.headers.get('location')!), cookie: (res.headers.get('set-cookie') ?? '').split(';')[0] }
+    }
+
+    async function trade(base: string, code: string, v = verifier) {
+      const res = await fetch(`${base}/cognito/oauth2/token`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ grant_type: 'authorization_code', client_id: 'local', code, redirect_uri: back, code_verifier: v }),
+      })
+      return { status: res.status, body: await res.json() as Record<string, string> }
+    }
+
+    it('makes an account for a new Google sign-in, and its tokens work like any others', async () => {
+      server = await startLocalServer({ port: 0 })
+      const base = `http://127.0.0.1:${server.port}`
+      const { to } = await google(base, 'New@Gmail.com')
+      expect(to.origin + to.pathname).toBe(back)
+      expect(to.searchParams.get('state')).toBe('s1')
+      expect((await trade(base, to.searchParams.get('code')!, 'w'.repeat(43))).body.error).toBe('invalid_grant') // wrong verifier
+      const again = await google(base, 'new@gmail.com')
+      const { status, body } = await trade(base, again.to.searchParams.get('code')!)
+      expect(status).toBe(200)
+      const id = claims(body.id_token)
+      expect(id.email).toBe('new@gmail.com')
+      expect(id['cognito:username']).toMatch(/^google_\d+$/)
+      expect(id.identities[0]).toMatchObject({ providerName: 'Google', dateCreated: expect.any(String) })
+      expect((await trade(base, again.to.searchParams.get('code')!)).body.error).toBe('invalid_grant') // a code works once
+
+      const auth = { authorization: `Bearer ${body.access_token}` }
+      expect((await fetch(`${base}/api/me`, { headers: auth })).status).toBe(200)
+      const refreshed = await cognito(base)('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: body.refresh_token } })
+      const idAgain = claims((refreshed.body.AuthenticationResult as { IdToken: string }).IdToken)
+      expect(idAgain['cognito:username']).toBe(id['cognito:username'])
+
+      // An email account can't be made for an address that signs in with Google.
+      const signUp = await cognito(base)('SignUp', { ClientId: 'local', Username: 'new@gmail.com', Password: 'long enough' })
+      expect(signUp.body).toMatchObject({ __type: 'UserLambdaValidationException', message: 'PreSignUp failed with error GOOGLE_ACCOUNT.' })
+
+      // Deleting it deletes the Google account's account too.
+      expect((await fetch(`${base}/api/me`, { method: 'DELETE', headers: auth })).status).toBe(204)
+      const after = await trade(base, (await google(base, 'new@gmail.com')).to.searchParams.get('code')!)
+      expect(claims(after.body.id_token).sub).not.toBe(id.sub)
+    })
+
+    it('links a first Google sign-in to the email account with that address: LINKED, then signed in', async () => {
+      server = await startLocalServer({ port: 0 })
+      const base = `http://127.0.0.1:${server.port}`
+      const call = cognito(base)
+      const email = 'teacher@school.org'
+      await call('SignUp', { ClientId: 'local', Username: email, Password: 'long enough' })
+      await call('ConfirmSignUp', { Username: email, ConfirmationCode: server.cognito.sent.get(email) })
+      const signIn = await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })
+      const sub = claims((signIn.body.AuthenticationResult as { IdToken: string }).IdToken).sub
+
+      const first = await google(base, email)
+      expect(first.to.searchParams.get('error_description')).toMatch(/LINKED/)
+      expect(first.to.searchParams.get('code')).toBeNull()
+      // The second try goes straight through, as Google would, and opens the same account.
+      const second = await google(base, email, first.cookie)
+      const id = claims((await trade(base, second.to.searchParams.get('code')!)).body.id_token)
+      expect(id.sub).toBe(sub)
+      expect(id['cognito:username']).toBe(sub)
+      expect(id.identities[0].providerName).toBe('Google')
+    })
+
+    it('signs out by sending the browser back', async () => {
+      server = await startLocalServer({ port: 0 })
+      const res = await fetch(`http://127.0.0.1:${server.port}/cognito/logout?client_id=local&logout_uri=${encodeURIComponent('http://localhost:5173/')}`, { redirect: 'manual' })
+      expect(res.status).toBe(302)
+      expect(res.headers.get('location')).toBe('http://localhost:5173/')
+    })
   })
 
   it('sends everyone on a board away when its owner deletes it, and keeps them out', async () => {

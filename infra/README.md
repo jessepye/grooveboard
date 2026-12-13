@@ -9,6 +9,7 @@ browser ── https://grooveboard.online ──▶ CloudFront ──▶ S3 (the
         ├─ wss://ws.grooveboard.online ──▶ API Gateway (WebSocket) ──▶ Lambda "realtime" ──▶ DynamoDB
         │                                                                └─ sends changes to the board's other connections
         ├─ Cognito (sign-up, sign-in, codes by email)
+        ├─ https://auth.grooveboard.online ──▶ Cognito's sign-in domain ──▶ Google ("Continue with Google", once set up)
         └─ https://api.grooveboard.online ──▶ API Gateway (HTTP, checks the Cognito token) ──▶ Lambda "account" ──▶ DynamoDB
                                                                                                   └─ closes connections to boards their owner deleted
 DynamoDB TTL (30 days) ──▶ stream ──▶ Lambda "cleanup" (deletes expired boards)
@@ -89,7 +90,8 @@ the accounts API at `https://api.grooveboard.online`: an API Gateway HTTP API th
 the Cognito token, then one Lambda function that keeps each account's boards list and
 settings in the boards' DynamoDB table, and claims, trashes, restores and deletes the boards
 the account made. Their stack outputs are `UserPoolId`,
-`UserPoolClientId`, `CognitoUrl` and `AccountApiUrl`; `deploy.sh` builds the website with them.
+`UserPoolClientId`, `CognitoUrl`, `AccountApiUrl` and, with Google, `AuthUrl`; `deploy.sh`
+builds the website with them.
 
 - **The user pool is never deleted with the stack.** It has deletion protection and is kept
   (Retain) if the stack is deleted or the pool would be replaced, since it holds people's
@@ -120,6 +122,49 @@ the account made. Their stack outputs are `UserPoolId`,
   per-account quotas, and locks an account out for a while after repeated wrong passwords.
 - **Logs:** `/aws/lambda/grooveboard-AccountFunction-…` (14 days). Refused requests are
   logged with a reason, without board ids; the function never sees an email address.
+
+## Sign in with Google
+
+"Continue with Google" (design: `docs/architecture.md`, "Accounts") is off until the stack
+has a Google OAuth client. Without one, nothing of it is deployed and the button doesn't
+show. To turn it on, once:
+
+1. **Google Cloud console** (console.cloud.google.com, signed in as whoever should own it):
+   create a project, for example `GrooveBoard`, then open **Google Auth Platform**.
+   - **Branding:** app name `GrooveBoard`, a support email, the home page
+     `https://grooveboard.online`, and under authorized domains `grooveboard.online`.
+   - **Audience:** External, then **Publish app** so it is "In production" (in "Testing",
+     only listed test users can sign in).
+   - **Data access:** nothing to add: GrooveBoard asks only for `openid` and `email`, which
+     need no review.
+   - **Clients → Create client:** type "Web application". Authorized JavaScript origin
+     `https://auth.grooveboard.online`; authorized redirect URI
+     `https://auth.grooveboard.online/oauth2/idpresponse`. Copy the client ID and secret.
+2. **GitHub:** Settings → Secrets and variables → Actions: add `GOOGLE_CLIENT_ID` and
+   `GOOGLE_CLIENT_SECRET`. The secret goes to the stack as a parameter CloudFormation never
+   shows (NoEcho); it is never in the repository.
+3. **Deploy:** Actions → Deploy → Run workflow (or merge anything). The first deploy with
+   Google takes longer: it makes a certificate for `auth.grooveboard.online`, Cognito's
+   sign-in domain there (which can take a while to be ready), the Google provider and the
+   sign-up trigger.
+
+Then try it: on grooveboard.online, Sign in → Continue with Google, with a new Google
+account (it asks when you were born) and with the address of an existing email account
+(it opens that account: the first try is turned down by Cognito after linking them, and the
+browser tries again by itself; the trigger's log says `sign-in-linked`).
+
+- **Turning it off:** set the secret `GOOGLE_CLIENT_ID` to `off` and deploy. Accounts made
+  with Google stay in the pool but can't sign in until it is back on.
+- **School Google accounts:** Google Workspace for Education blocks accounts its admin
+  marks as under 18 from signing in to apps the school hasn't allowed. Those students see
+  Google's "access blocked" page until their school's admin allows GrooveBoard (Admin
+  console → Security → API controls → App access control) or lets them use apps that ask
+  only for basic sign-in. Email and password still works for them.
+- **Logs:** `/aws/lambda/grooveboard-SignUpFunction-…` (14 days): links (`sign-in-linked`)
+  and refused email sign-ups for addresses that use Google (`sign-up-refused`), without
+  addresses.
+- **Cost:** none extra. Google sign-ins count toward Cognito's 10,000 free monthly users like
+  any others; the trigger runs only when an account is made.
 
 ## The cost breaker
 

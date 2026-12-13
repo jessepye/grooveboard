@@ -1,5 +1,6 @@
 // Addresses: / is the landing page, /new starts a board, and
-// https://grooveboard.online/b/<board uuid> opens that board. Any other path shows the
+// https://grooveboard.online/b/<board uuid> opens that board. /signed-in is where Google
+// sign-in comes back to (the landing page finishes it). Any other path shows the
 // landing page. CloudFront serves index.html for all of them (infra/template.yaml).
 
 import { isBoardId, newBoardId } from '@grooveboard/shared'
@@ -9,6 +10,10 @@ export type Route = { kind: 'home' } | { kind: 'board'; id: string }
 
 export const HOME_PATH = '/'
 export const NEW_BOARD_PATH = '/new'
+/** Where Google sign-in comes back to (infra/template.yaml, the client's CallbackURLs). */
+export const SIGNED_IN_PATH = '/signed-in'
+
+export const isSignInReturn = () => window.location.pathname === SIGNED_IN_PATH
 
 export function boardIdFromPath(pathname: string): string | null {
   const m = /^\/b\/([^/]+)\/?$/.exec(pathname)

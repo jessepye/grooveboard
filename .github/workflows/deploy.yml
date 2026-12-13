@@ -76,6 +76,9 @@ jobs:
       - name: Deploy
         env:
           NOTIFY_EMAIL: ${{ secrets.NOTIFY_EMAIL }}   # optional: where the cost breaker writes
+          # optional: "Continue with Google" (infra/README.md, "Sign in with Google")
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
         run: ./infra/deploy.sh
 
       - name: Addresses

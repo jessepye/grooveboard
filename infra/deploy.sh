@@ -8,6 +8,9 @@
 # The settings live here, so changing one is a pull request like any other change.
 # NotifyEmail comes from the environment (NOTIFY_EMAIL, a GitHub secret in the workflow),
 # so the address stays out of git; when it's not set, the stack keeps the one it has.
+# The same for "Continue with Google": GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET (GitHub
+# secrets; infra/README.md, "Sign in with Google"). Never set, it stays off; set
+# GOOGLE_CLIENT_ID to "off" to turn it off again.
 #
 # The cost breaker switches the realtime service off when the estimated spending passes
 # $3 in an hour or $10 in a day, or this month's bill for GrooveBoard passes $50
@@ -44,6 +47,15 @@ params=(
   "AccountThrottleBurst=100"
 )
 if [ -n "${NOTIFY_EMAIL:-}" ]; then params+=("NotifyEmail=$NOTIFY_EMAIL"); fi
+if [ "${GOOGLE_CLIENT_ID:-}" = "off" ]; then
+  params+=("GoogleClientId=")
+elif [ -n "${GOOGLE_CLIENT_ID:-}" ]; then
+  if [ -z "${GOOGLE_CLIENT_SECRET:-}" ]; then
+    echo "GOOGLE_CLIENT_ID is set but GOOGLE_CLIENT_SECRET isn't: set both (infra/README.md, \"Sign in with Google\")." >&2
+    exit 1
+  fi
+  params+=("GoogleClientId=$GOOGLE_CLIENT_ID" "GoogleClientSecret=$GOOGLE_CLIENT_SECRET")
+fi
 
 echo "── Deploying the stack $STACK"
 # No `sam build`: backend/build.mjs already bundled each function into backend/dist/.
@@ -60,17 +72,25 @@ sam deploy \
   --parameter-overrides "${params[@]}"
 
 output() {
-  aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" \
-    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text
+  local v
+  v=$(aws cloudformation describe-stacks --stack-name "$STACK" --region "$REGION" \
+    --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text)
+  if [ "$v" = "None" ]; then v=""; fi   # an output the stack doesn't have (AuthUrl without Google)
+  echo "$v"
 }
 BUCKET=$(output SiteBucketName)
 DISTRIBUTION=$(output DistributionId)
 WS_URL=$(output RealtimeUrl)
 API_URL=$(output AccountApiUrl)
 
-echo "── Building the website (realtime service: $WS_URL, accounts: $API_URL)"
+AUTH_URL=$(output AuthUrl)
+
+echo "── Building the website (realtime service: $WS_URL, accounts: $API_URL, Google: ${AUTH_URL:-off})"
+# VITE_COGNITO_DOMAIN set to "off" (not empty, which would mean the local server) hides
+# "Continue with Google".
 VITE_WS_URL="$WS_URL" VITE_API_URL="$API_URL" \
   VITE_COGNITO_URL="$(output CognitoUrl)" VITE_COGNITO_CLIENT_ID="$(output UserPoolClientId)" \
+  VITE_COGNITO_DOMAIN="${AUTH_URL:-off}" \
   npm run build -w @grooveboard/frontend
 
 echo "── Uploading the website"

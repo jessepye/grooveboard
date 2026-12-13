@@ -16,16 +16,24 @@
 // Boards started on this browser are claimed for the account with their creator keys
 // (lib/creatorKeys.ts), as soon as it is signed in. The account can delete the boards it
 // made: into its trash, back out, or for good. Those need the internet, and say so.
+//
+// "Continue with Google" leaves the page for Google and comes back to /signed-in
+// (cognito.ts has the flow). An account that Google sign-in has only just made is asked
+// the same age question as one made with an email, before anything is saved to it; too
+// young, and it is deleted at once.
 
 import {
   LIMITS, mergeBoards, samePrefs, type AccountData, type SavedBoard, type TrashedBoard, type UserPrefs,
 } from '@grooveboard/shared'
-import { API_URL, COGNITO_CLIENT_ID, COGNITO_URL } from '../config'
+import { API_URL, COGNITO_CLIENT_ID, COGNITO_DOMAIN, COGNITO_URL } from '../config'
 import { creatorKeys, type CreatorKeys } from '../lib/creatorKeys'
 import { clearRecentBoards, deviceBoards, type BoardList, type RecentBoard } from '../lib/prefs'
-import { CognitoError, createCognito, readClaims, type Cognito, type Tokens } from './cognito'
+import { SIGNED_IN_PATH } from '../lib/route'
+import { CognitoError, createCognito, friendlyMessage, pkce, readClaims, type Cognito, type Tokens } from './cognito'
 
 const KEY = 'grooveboard:account'
+/** In this tab (sessionStorage): a Google sign-in on its way, for when it comes back. */
+const GOOGLE_KEY = 'grooveboard:google'
 /** Board opens and renames close together go as one request. */
 const FLUSH_DELAY_MS = 1500
 /** A screen that shows the list asks the account again at most this often. */
@@ -47,6 +55,22 @@ interface Saved {
   owned: string[]
   /** This account's trash, the latest deleted first. */
   trash: TrashedBoard[]
+  /** Signed in with Google: signing out ends Cognito's sign-in session too. */
+  via?: 'google'
+}
+
+/** Back from Google, at /signed-in. */
+export type GoogleReturn =
+  | { kind: 'signed-in' }
+  /** An account Google sign-in made just now: ask its age, then confirmNewAccount or refuseNewAccount. */
+  | { kind: 'new-account'; email: string }
+  /** Gone to Google once more (the first sign-in linked to an existing account). */
+  | { kind: 'again'; url: string }
+
+interface GoogleStarted {
+  state: string
+  verifier: string
+  tries: number
 }
 
 export interface AccountState {
@@ -75,6 +99,12 @@ export interface AccountDeps {
   clearDevice?: () => void
   keys?: CreatorKeys
   now?: () => number
+  /** This tab's storage, for a Google sign-in on its way (sessionStorage). */
+  session?: Storage | null
+  /** This site's address, where Google sign-in comes back to. */
+  origin?: string
+  /** Leaves the page (for Google, and for Cognito's sign-out). */
+  navigate?: (url: string) => void
 }
 
 const SIGNED_OUT: AccountState = { user: null, loaded: false, unsaved: false }
@@ -88,6 +118,12 @@ export class Account {
   private clearDevice: () => void
   private keys: CreatorKeys
   private now: () => number
+  private session: Storage | null
+  private origin: string
+  private navigate: (url: string) => void
+  /** The tokens of an account Google sign-in just made, until its age question is answered. */
+  private waiting: Tokens | null = null
+  private returning: { query: string; result: Promise<GoogleReturn> } | null = null
   /** The list as screens see it, the same array until something in it changes. */
   private view: { from: [SavedBoard[], string[], TrashedBoard[]]; list: RecentBoard[] } | null = null
 
@@ -112,6 +148,9 @@ export class Account {
     this.clearDevice = deps.clearDevice ?? clearRecentBoards
     this.keys = deps.keys ?? creatorKeys
     this.now = deps.now ?? Date.now
+    this.session = deps.session !== undefined ? deps.session : typeof sessionStorage === 'undefined' ? null : sessionStorage
+    this.origin = deps.origin ?? (typeof location === 'undefined' ? '' : location.origin)
+    this.navigate = deps.navigate ?? (url => window.location.assign(url))
     this.saved = this.read()
     this.state = this.makeState()
   }
@@ -302,19 +341,28 @@ export class Account {
   /** Throws CognitoError; 'UserNotConfirmedException' means the email's code is still needed. */
   async signIn(email: string, password: string) {
     const tokens = await this.cognito.signIn(email, password)
+    await this.begin(tokens, email.trim().toLowerCase())
+  }
+
+  /** Signed in: this device's boards move into the account. */
+  /** Signs in with these tokens. `fresh`: a new account, whose first save carries this
+   * device's settings (for one made by Google sign-in, that is what says it was asked its
+   * age; see backFromGoogle). */
+  private async begin(tokens: Tokens, email: string, via?: 'google', fresh = false) {
     if (this.saved) this.end()
     const claims = readClaims(tokens.idToken)
-    // This device's boards move into the account.
     const device = this.device.list()
+    const prefs = fresh && this.localPrefs ? { ...this.localPrefs } : null
     this.saved = {
-      user: { id: String(claims.sub ?? ''), email: String(claims.email ?? email.trim().toLowerCase()) },
+      user: { id: String(claims.sub ?? ''), email: String(claims.email ?? email) },
       tokens,
       boards: device,
-      prefs: null,
-      pending: { boards: device, forget: [], prefs: false },
+      prefs,
+      pending: { boards: device, forget: [], prefs: prefs !== null },
       loaded: false,
       owned: [],
       trash: [],
+      ...(via ? { via } : {}),
     }
     this.failures = 0
     this.failing = false
@@ -324,14 +372,135 @@ export class Account {
     await this.sync({ force: true })
   }
 
-  /** Saves what's waiting (for a moment, if it can), then forgets the account on this device. */
+  // ─── Continue with Google ────────────────────────────────────────────────────
+
+  /** This site offers "Continue with Google". */
+  get offersGoogle(): boolean {
+    return this.cognito.google !== null
+  }
+
+  /** Leaves the page for Google. Throws CognitoError. */
+  async continueWithGoogle() {
+    this.navigate(await this.googleSignInUrl())
+  }
+
+  /** Where "Continue with Google" goes. What the way back needs stays in this tab. */
+  async googleSignInUrl(tries = 0): Promise<string> {
+    const google = this.cognito.google
+    if (!google) throw new CognitoError('google', friendlyMessage('google'))
+    const { verifier, challenge } = await pkce()
+    const started: GoogleStarted = { state: crypto.randomUUID(), verifier, tries }
+    try {
+      this.session?.setItem(GOOGLE_KEY, JSON.stringify(started))
+    } catch {
+      // Blocked storage: the way back will say it didn't work.
+    }
+    return google.authorizeUrl({ redirectUri: this.signedInUrl(), state: started.state, challenge })
+  }
+
+  /** Back from Google: `query` is /signed-in's. Throws CognitoError. The same query gives
+   * the same answer (React may ask twice). */
+  finishGoogle(query: string): Promise<GoogleReturn> {
+    if (this.returning?.query !== query) this.returning = { query, result: this.backFromGoogle(query) }
+    return this.returning.result
+  }
+
+  private async backFromGoogle(query: string): Promise<GoogleReturn> {
+    const google = this.cognito.google
+    const q = new URLSearchParams(query)
+    let started: GoogleStarted | null
+    try {
+      started = JSON.parse(this.session?.getItem(GOOGLE_KEY) ?? 'null')
+      this.session?.removeItem(GOOGLE_KEY)
+    } catch {
+      started = null
+    }
+    if (!google || !started || q.get('state') !== started.state) throw new CognitoError('google', friendlyMessage('google'))
+
+    const error = q.get('error')
+    if (error) {
+      const why = q.get('error_description') ?? ''
+      // A first Google sign-in with the email of an existing account: Cognito linked the
+      // two and refused this once (backend/src/signup/app.ts). The second try opens it.
+      if (/LINKED/.test(why) && started.tries < 1) {
+        const url = await this.googleSignInUrl(started.tries + 1)
+        this.navigate(url)
+        return { kind: 'again', url }
+      }
+      if (error === 'access_denied') throw new CognitoError('google-cancelled', friendlyMessage('google-cancelled'), why)
+      throw new CognitoError('google', friendlyMessage('google'), why || error)
+    }
+
+    const tokens = await google.exchange({ code: q.get('code') ?? '', verifier: started.verifier, redirectUri: this.signedInUrl() })
+    const claims = readClaims(tokens.idToken)
+    const email = String(claims.email ?? '')
+    // An account this Google sign-in made (Cognito names those "google_..."; one linked
+    // to an email account has that account's name) that has nothing in it yet: its age
+    // question comes first. One made with an email and password was asked before. Saying
+    // yes saves this device's settings to it at once, so it isn't asked again.
+    if (/^google_/i.test(String(claims['cognito:username'] ?? '')) && (await this.isEmpty(tokens.accessToken))) {
+      this.waiting = tokens
+      return { kind: 'new-account', email }
+    }
+    await this.begin(tokens, email, 'google')
+    return { kind: 'signed-in' }
+  }
+
+  /** The account made by Google sign-in is for someone 13 or older: sign in to it. */
+  async confirmNewAccount() {
+    const tokens = this.waiting
+    this.waiting = null
+    if (tokens) await this.begin(tokens, String(readClaims(tokens.idToken).email ?? ''), 'google', true)
+  }
+
+  /** Too young: deletes the account Google sign-in just made (if it can; if not, it is
+   * empty, and asked about again at its next sign-in). */
+  async refuseNewAccount() {
+    const tokens = this.waiting
+    this.waiting = null
+    if (!tokens) return
+    await this.fetchFn(`${this.apiUrl}/me`, { method: 'DELETE', headers: { authorization: `Bearer ${tokens.accessToken}` } }).catch(() => {})
+    this.cognito.revoke(tokens.refreshToken).catch(() => {})
+  }
+
+  /** Closed without answering: nothing is kept here, and it is asked again next time. */
+  dropNewAccount() {
+    const tokens = this.waiting
+    this.waiting = null
+    if (tokens) this.cognito.revoke(tokens.refreshToken).catch(() => {})
+  }
+
+  private signedInUrl() {
+    return `${this.origin}${SIGNED_IN_PATH}`
+  }
+
+  private async isEmpty(accessToken: string): Promise<boolean> {
+    let res: Response
+    try {
+      res = await this.fetchFn(`${this.apiUrl}/me`, { headers: { authorization: `Bearer ${accessToken}` } })
+    } catch {
+      throw new CognitoError('network', friendlyMessage('network'))
+    }
+    if (!res.ok) throw new CognitoError('google', friendlyMessage('google'), `accounts API ${res.status}`)
+    const d = (await res.json()) as Partial<AccountData>
+    return !d.prefs && !d.boards?.length && !d.owned?.length && !d.trash?.length
+  }
+
+  /** Saves what's waiting (for a moment, if it can), then forgets the account on this
+   * device. Signed in with Google, it also ends Cognito's session, by leaving the page
+   * for a moment (so the next person on this computer isn't signed straight back in). */
   async signOut() {
     const s = this.saved
     if (!s) return
     await Promise.race([this.flush(), new Promise(r => setTimeout(r, 3000))])
     if (this.saved !== s) return
     this.end()
-    this.cognito.revoke(s.tokens.refreshToken).catch(() => {})
+    const revoked = this.cognito.revoke(s.tokens.refreshToken).catch(() => {})
+    const google = this.cognito.google
+    if (s.via === 'google' && google) {
+      await Promise.race([revoked, new Promise(r => setTimeout(r, 2000))])
+      this.navigate(google.logoutUrl(`${this.origin}/`))
+    }
   }
 
   /** Deletes the account, all it keeps, and every board it made. Throws ApiError. */
@@ -584,6 +753,6 @@ let shared: Account | undefined
 
 /** The app's account, talking to the services in config.ts. */
 export function appAccount(): Account {
-  shared ??= new Account({ cognito: createCognito({ url: COGNITO_URL, clientId: COGNITO_CLIENT_ID }), apiUrl: API_URL })
+  shared ??= new Account({ cognito: createCognito({ url: COGNITO_URL, clientId: COGNITO_CLIENT_ID, domain: COGNITO_DOMAIN }), apiUrl: API_URL })
   return shared
 }

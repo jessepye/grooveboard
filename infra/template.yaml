@@ -29,6 +29,18 @@ Parameters:
     Description: >-
       Optional. Where the cost breaker sends "switched off" and "back on" emails. AWS first
       sends a "Confirm subscription" email; nothing arrives until its link is clicked.
+  GoogleClientId:
+    Type: String
+    Default: ''
+    Description: >-
+      Optional. Turns on "Continue with Google": the client ID of a Google OAuth client
+      (Google Cloud console; infra/README.md, "Sign in with Google"). Empty: email and
+      password only.
+  GoogleClientSecret:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: That Google OAuth client's secret (a GitHub secret; never in git).
   RealtimeDisabled:
     Type: String
     Default: '0'
@@ -86,6 +98,7 @@ Conditions:
   HasNotifyEmail: !Not [!Equals [!Ref NotifyEmail, '']]
   HasMaxConcurrency: !Not [!Equals [!Ref MaxConcurrency, 0]]
   HasBreakerBudget: !Not [!Equals [!Ref BreakerMonthly, 0]]
+  GoogleSignIn: !Not [!Equals [!Ref GoogleClientId, '']]
 
 Globals:
   Function:
@@ -206,7 +219,7 @@ Resources:
             ContentSecurityPolicy: !Sub >-
               default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
               img-src 'self' data: blob:; font-src 'self' data:;
-              connect-src 'self' wss://ws.${Domain} https://api.${Domain} https://cognito-idp.${AWS::Region}.amazonaws.com;
+              connect-src 'self' wss://ws.${Domain} https://api.${Domain} https://cognito-idp.${AWS::Region}.amazonaws.com https://auth.${Domain};
               frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'
           StrictTransportSecurity:
             Override: true
@@ -497,6 +510,11 @@ Resources:
       AdminCreateUserConfig:
         AllowAdminCreateUserOnly: false
       MfaConfiguration: 'OFF'
+      # With Google: one email is one account, however you sign in (backend/src/signup/).
+      LambdaConfig: !If
+        - GoogleSignIn
+        - PreSignUp: !GetAtt SignUpFunction.Arn
+        - !Ref AWS::NoValue
       EmailConfiguration:
         EmailSendingAccount: COGNITO_DEFAULT
       VerificationMessageTemplate:
@@ -508,7 +526,8 @@ Resources:
 
   # The website's sign-in. No secret (a web page can't keep one); passwords go to Cognito
   # over HTTPS (USER_PASSWORD_AUTH). People stay signed in on a device for a year, or
-  # until they sign out.
+  # until they sign out. With Google, "Continue with Google" is the OAuth code flow with
+  # PKCE through auth.<domain>, back to https://<domain>/signed-in.
   UserPoolClient:
     Type: AWS::Cognito::UserPoolClient
     Properties:
@@ -516,6 +535,12 @@ Resources:
       UserPoolId: !Ref UserPool
       GenerateSecret: false
       ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      SupportedIdentityProviders: !If [GoogleSignIn, [COGNITO, !Ref GoogleProvider], [COGNITO]]
+      AllowedOAuthFlowsUserPoolClient: !If [GoogleSignIn, true, !Ref AWS::NoValue]
+      AllowedOAuthFlows: !If [GoogleSignIn, [code], !Ref AWS::NoValue]
+      AllowedOAuthScopes: !If [GoogleSignIn, [openid, email], !Ref AWS::NoValue]
+      CallbackURLs: !If [GoogleSignIn, [!Sub 'https://${Domain}/signed-in'], !Ref AWS::NoValue]
+      LogoutURLs: !If [GoogleSignIn, [!Sub 'https://${Domain}/'], !Ref AWS::NoValue]
       PreventUserExistenceErrors: ENABLED   # "wrong email or password", never "no such account"
       EnableTokenRevocation: true
       AuthSessionValidity: 15
@@ -528,6 +553,93 @@ Resources:
         RefreshToken: days
       ReadAttributes: [email, email_verified]
       WriteAttributes: [email]
+
+  # "Continue with Google" (only when GoogleClientId is set). Google sends people back to
+  # Cognito at auth.<domain>, so Google's screen names grooveboard.online, not Amazon.
+  # The browser never shows Cognito's own sign-in page: it asks for Google directly.
+  GoogleProvider:
+    Type: AWS::Cognito::UserPoolIdentityProvider
+    Condition: GoogleSignIn
+    Properties:
+      UserPoolId: !Ref UserPool
+      ProviderName: Google   # backend/src/signup/app.ts knows it by this name
+      ProviderType: Google
+      ProviderDetails:
+        client_id: !Ref GoogleClientId
+        client_secret: !Ref GoogleClientSecret
+        authorize_scopes: openid email   # who you are and your email: nothing else of your Google account
+      AttributeMapping:
+        email: email
+        email_verified: email_verified
+
+  AuthCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Condition: GoogleSignIn
+    Properties:
+      DomainName: !Sub auth.${Domain}
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Sub auth.${Domain}
+          HostedZoneId: !Ref HostedZoneId
+
+  # Cognito's sign-in addresses (/oauth2/authorize, /oauth2/token, /logout) on our domain.
+  # Version 1 is the classic hosted UI, the one the Lite plan has; nobody sees it.
+  UserPoolDomain:
+    Type: AWS::Cognito::UserPoolDomain
+    Condition: GoogleSignIn
+    DependsOn: SiteRecordA   # Cognito wants the parent domain to have an address already
+    Properties:
+      UserPoolId: !Ref UserPool
+      Domain: !Sub auth.${Domain}
+      ManagedLoginVersion: 1
+      CustomDomainConfig:
+        CertificateArn: !Ref AuthCertificate
+
+  AuthRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: GoogleSignIn
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub auth.${Domain}
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt UserPoolDomain.CloudFrontDistribution
+        HostedZoneId: Z2FDTNDATAQYW2   # every CloudFront distribution's zone
+
+  # Cognito's pre sign-up trigger: links a first Google sign-in to the account with the
+  # same email, and refuses an email-and-password account for an address that signs in
+  # with Google (backend/src/signup/app.ts).
+  SignUpFunction:
+    Type: AWS::Serverless::Function
+    Condition: GoogleSignIn
+    Properties:
+      Description: GrooveBoard sign-ups (one email, one account, with or without Google)
+      CodeUri: ../backend/dist/signup/
+      MemorySize: 256
+      Timeout: 5   # Cognito waits 5 seconds for a trigger
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [cognito-idp:ListUsers, cognito-idp:AdminLinkProviderForUser]
+              # Any pool of this account's: naming UserPool here would make the pool and
+              # this function each wait for the other. The event says which pool it is.
+              Resource: !Sub arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/*
+
+  SignUpPermission:
+    Type: AWS::Lambda::Permission
+    Condition: GoogleSignIn
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SignUpFunction
+      Principal: cognito-idp.amazonaws.com
+      SourceArn: !GetAtt UserPool.Arn
+
+  SignUpFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Condition: GoogleSignIn
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${SignUpFunction}
+      RetentionInDays: 14
 
   ApiCertificate:
     Type: AWS::CertificateManager::Certificate
@@ -702,7 +814,8 @@ Resources:
             TableName: !Ref Table
         - Statement:
             - Effect: Allow
-              Action: cognito-idp:AdminDeleteUser   # "Delete my account"
+              # "Delete my account" (ListUsers finds an account made with Google by its id)
+              Action: [cognito-idp:AdminDeleteUser, cognito-idp:ListUsers]
               Resource: !GetAtt UserPool.Arn
             - Effect: Allow
               Action: execute-api:ManageConnections   # sends everyone away from a deleted board
@@ -943,3 +1056,7 @@ Outputs:
   UserPoolId:
     Description: The user pool holding the accounts (Cognito in the AWS console).
     Value: !Ref UserPool
+  AuthUrl:
+    Condition: GoogleSignIn
+    Description: Cognito's sign-in addresses, for "Continue with Google" (the frontend's VITE_COGNITO_DOMAIN).
+    Value: !Sub https://auth.${Domain}

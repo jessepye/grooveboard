@@ -493,6 +493,21 @@ button:disabled { cursor: default; }
 .gb-form .gb-form-alt { text-align: center; color: var(--gb-ink-soft); }
 .gb-form .gb-form-fine { font-size: 12px; color: var(--gb-ink-soft); }
 .gb-account-switch { margin: 18px 0 0; padding-top: 14px; border-top: var(--gb-stroke); font-size: 14px; color: var(--gb-ink-soft); text-align: center; }
+
+/* "Continue with Google": Google's light button (its guidelines: the colored G on white,
+   a grey outline, dark text), whatever the theme, above the email form. */
+.gb-google { margin-top: 16px; display: flex; flex-direction: column; gap: 14px; }
+.gb-google-btn {
+  appearance: none; display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 44px;
+  padding: 0 16px; background: #FFFFFF; color: #1F1F1F; border: 1px solid #747775; border-radius: var(--gb-radius);
+  font: 600 15px var(--gb-font-body); cursor: pointer; transition: background .15s, box-shadow .15s;
+}
+.gb-google-btn:disabled { opacity: .6; cursor: default; }
+.gb-google-mark { flex-shrink: 0; }
+.gb-or { margin: 0; display: flex; align-items: center; gap: 12px; color: var(--gb-ink-soft); font-size: 13px; }
+.gb-or::before, .gb-or::after { content: ""; flex: 1; border-top: var(--gb-stroke); }
+.gb-google + .gb-form { margin-top: 14px; }
+@media (hover: hover) { .gb-google-btn:not(:disabled):hover { background: #F8F9FA; box-shadow: var(--gb-shadow-sm); } }
 .gb-account-me { gap: 12px; }
 .gb-account-email { font-size: 13px; color: var(--gb-ink-soft); overflow-wrap: anywhere; }
 .gb-account-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
