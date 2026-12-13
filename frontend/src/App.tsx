@@ -37,7 +37,11 @@ export function App({ account = appAccount() }: { account?: Account }) {
     window.history.pushState(null, '', boardPath(id))
     setRoute({ kind: 'board', id })
   }, [])
-  const newBoard = useCallback(() => open(newBoardId()), [open])
+  const newBoard = useCallback(() => {
+    const id = newBoardId()
+    account.startBoard(id) // its creator key: so this account (or the next to sign in here) owns it
+    open(id)
+  }, [open, account])
   const home = useCallback(() => {
     window.history.pushState(null, '', HOME_PATH)
     setRoute({ kind: 'home' })
@@ -49,6 +53,7 @@ export function App({ account = appAccount() }: { account?: Account }) {
   return (
     <BoardScreen
       key={route.id} boardId={route.id} prefs={prefs} onPrefs={setPrefs} boards={account.boards}
+      creatorKey={account.creatorKey(route.id)}
       onOpenBoard={open} onNewBoard={newBoard} onHome={home}
     />
   )
@@ -59,13 +64,16 @@ interface BoardScreenProps {
   prefs: Prefs
   onPrefs(prefs: Prefs): void
   boards: BoardList
+  creatorKey?: string
   onOpenBoard(id: string): void
   onNewBoard(): void
   onHome(): void
 }
 
-function BoardScreen({ boardId, prefs, onPrefs, boards, onOpenBoard, onNewBoard, onHome }: BoardScreenProps) {
-  const { session, snapshot } = useBoardSession(boardId, prefs)
+function BoardScreen({ boardId, prefs, onPrefs, boards, creatorKey, onOpenBoard, onNewBoard, onHome }: BoardScreenProps) {
+  // The key as the board opened: claiming it later doesn't open the board again.
+  const [key] = useState(creatorKey)
+  const { session, snapshot } = useBoardSession(boardId, prefs, key)
   return (
     <Whiteboard
       boardId={boardId} session={session} snapshot={snapshot} prefs={prefs} boards={boards}

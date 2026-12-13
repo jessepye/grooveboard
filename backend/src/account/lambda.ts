@@ -1,11 +1,15 @@
 // The Lambda behind the accounts API (an API Gateway HTTP API at api.<domain>). API
 // Gateway checks the Cognito token on every route before this runs (infra/template.yaml,
 // AccountAuthorizer), and passes the account's id in the token's claims. This turns
-// those events into calls on the accounts app (app.ts), wired to DynamoDB and Cognito.
+// those events into calls on the accounts app (app.ts), wired to DynamoDB, Cognito, and
+// the WebSocket API's @connections API (to close connections to a deleted board).
 
 import { AdminDeleteUserCommand, CognitoIdentityProviderClient, UserNotFoundException } from '@aws-sdk/client-cognito-identity-provider'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
+import { endBoard } from '../realtime/app'
+import { ApiGatewaySender } from '../realtime/sender'
 import { DynamoAccounts } from '../store/accounts'
+import { DynamoStore } from '../store/dynamo'
 import { createAccounts, type Accounts, type Identity } from './app'
 
 /** The parts of an HTTP API (payload 2.0) event this reads. */
@@ -60,8 +64,13 @@ export class CognitoIdentity implements Identity {
 }
 
 function fromEnvironment(): Accounts {
+  const db = new DynamoDBClient({})
+  const boards = new DynamoStore(db, required('TABLE_NAME'))
+  const sender = new ApiGatewaySender(required('WS_MANAGEMENT_ENDPOINT'))
   return createAccounts({
-    store: new DynamoAccounts(new DynamoDBClient({}), required('TABLE_NAME')),
+    store: new DynamoAccounts(db, required('TABLE_NAME')),
+    boards,
+    endBoard: board => endBoard({ store: boards, sender }, board),
     identity: new CognitoIdentity(required('USER_POOL_ID')),
   })
 }

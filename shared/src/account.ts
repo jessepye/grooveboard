@@ -1,11 +1,15 @@
 // Accounts: what a signed-in person's account keeps, and the checks the accounts API
 // runs on everything a browser sends it (the same checks the browser can run first).
 //
-// An account keeps two things, and nothing about what is on the boards:
+// An account keeps its settings and its boards list, and owns the boards it made:
 //   - settings: the made-up name and color others see, theme, toolbar side, and the
 //     switches in Settings, so they follow you to another device;
 //   - your boards: the id, title and when you last opened each board, so "Your boards"
-//     is the same list on every device.
+//     is the same list on every device;
+//   - the boards it made (claimed with the creator key of the browser that started them,
+//     ids.ts): only it can delete them. A deleted board goes to the account's trash,
+//     where nobody can open it, and is deleted for good LIMITS.trashDays later, or at
+//     once with "Delete forever". Deleting the account deletes every board it made.
 // Signing in (email and password) is Amazon Cognito's job; the accounts API only ever
 // sees the account's id, from a token Cognito signed (docs/architecture.md, "Accounts").
 //
@@ -14,9 +18,14 @@
 //   PUT    /me/prefs        {prefs}              replaces the settings
 //   POST   /me/boards       {boards}             adds boards, or updates them if newer
 //   DELETE /me/boards/<id>                       takes one off the list (the board stays)
-//   DELETE /me                                   deletes the account and all it keeps
+//   POST   /me/claims       {claims}  → {owned}  claims boards made on this browser
+//   POST   /me/boards/<id>/trash                 moves a board you made to the trash
+//   POST   /me/boards/<id>/restore               takes it back out of the trash
+//   DELETE /me/trash/<id>                        deletes a board in the trash for good
+//   DELETE /me                                   deletes the account, all it keeps, and
+//                                                every board it made
 
-import { isBoardId } from './ids'
+import { isBoardId, isCreatorKey } from './ids'
 import { LIMITS } from './limits'
 import { isFriendlyName, isPeerColor } from './names'
 
@@ -47,10 +56,31 @@ export interface SavedBoard {
   openedAt: number
 }
 
+/** A board in its owner's trash. */
+export interface TrashedBoard {
+  id: string
+  title: string
+  /** When it went in the trash (ms); it is deleted for good LIMITS.trashDays later. */
+  trashedAt: number
+}
+
 export interface AccountData {
   prefs: UserPrefs | null
   boards: SavedBoard[]
+  /** Boards this account made, out of the trash: it can delete them. */
+  owned: string[]
+  /** This account's boards in the trash, the latest deleted first. */
+  trash: TrashedBoard[]
 }
+
+/** "I started this board here": a board id and the creator key this browser made for it. */
+export interface Claim {
+  board: string
+  key: string
+}
+
+/** When a board in the trash is deleted for good. */
+export const trashEndsAt = (b: TrashedBoard) => b.trashedAt + LIMITS.trashDays * 24 * 3600_000
 
 /** The newest first. */
 export const byOpenedAt = (a: SavedBoard, b: SavedBoard) => b.openedAt - a.openedAt
@@ -127,6 +157,25 @@ export const parsePrefsBody = (body: unknown): Checked<UserPrefs> => checked(() 
 export const checkPrefs = (v: unknown): UserPrefs | null => {
   const r = checked(() => prefs(v))
   return r.ok ? r.value : null
+}
+
+/** The body of POST /me/claims: {claims}, 1 to LIMITS.maxBoardsPerRequest of them. */
+export function parseClaimsBody(body: unknown): Checked<Claim[]> {
+  return checked(() => {
+    const list = obj(body, 'body').claims
+    if (!Array.isArray(list) || list.length < 1 || list.length > LIMITS.maxBoardsPerRequest) {
+      fail(`claims must hold 1 to ${LIMITS.maxBoardsPerRequest} claims`)
+    }
+    const out = new Map<string, Claim>()
+    for (const v of list as unknown[]) {
+      const o = obj(v, 'claim')
+      if (!isBoardId(o.board)) fail('board must be a board id')
+      if (!isCreatorKey(o.key)) fail('key must be a creator key')
+      const board = (o.board as string).toLowerCase()
+      out.set(board, { board, key: o.key as string })
+    }
+    return [...out.values()]
+  })
 }
 
 /** The body of POST /me/boards: {boards}, 1 to LIMITS.maxBoardsPerRequest of them. */

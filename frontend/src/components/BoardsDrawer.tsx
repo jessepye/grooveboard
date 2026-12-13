@@ -1,4 +1,6 @@
 // Your boards (opened on this device, or, signed in, your account's), and a new-board button.
+// Boards your account made can be deleted from here: they go to your trash (on the
+// landing page), where you can restore them.
 
 import { useEffect, useState } from 'react'
 import { boardTitle } from '@grooveboard/shared'
@@ -22,6 +24,18 @@ interface BoardsDrawerProps {
 export function BoardsDrawer({ currentId, boards: list = deviceBoards, onOpen, onNew, onHome, onClose }: BoardsDrawerProps) {
   const boards = useBoards(list)
   const [search, setSearch] = useState('')
+  const [note, setNote] = useState<{ text: string; error?: boolean } | null>(null)
+
+  const remove = async (id: string, title: string, owned?: boolean) => {
+    if (!owned) return list.forget(id)
+    setNote(null)
+    try {
+      await list.deleteBoard(id)
+      setNote({ text: `“${title}” is in your trash. Restore it from Trash on the home page.` })
+    } catch {
+      setNote({ text: `Couldn’t delete “${title}”. Check your internet connection and try again.`, error: true })
+    }
+  }
   const shown = boards.filter(b => boardTitle(b.title, b.id).toLowerCase().includes(search.trim().toLowerCase()))
 
   useEffect(() => {
@@ -81,19 +95,34 @@ export function BoardsDrawer({ currentId, boards: list = deviceBoards, onOpen, o
                   <div className="gb-board-when">{b.id === currentId ? 'Open now' : `Opened ${timeAgo(b.openedAt)}`}</div>
                 </span>
               </a>
-              {b.id !== currentId && (
+              {b.id !== currentId && (b.owned ? (
+                <button
+                  className="gb-icon-btn"
+                  aria-label={`Delete ${boardTitle(b.title, b.id)}`}
+                  title="Delete this board (it goes to your trash)"
+                  onClick={() => void remove(b.id, boardTitle(b.title, b.id), true)}
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              ) : (
                 <button
                   className="gb-icon-btn"
                   aria-label={`Remove ${boardTitle(b.title, b.id)} from this list`}
                   title="Remove from this list (the board itself stays)"
-                  onClick={() => list.forget(b.id)}
+                  onClick={() => void remove(b.id, boardTitle(b.title, b.id))}
                 >
                   <Icon name="x" size={14} />
                 </button>
-              )}
+              ))}
             </div>
           ))}
         </div>
+
+        {note && (
+          <p className={note.error ? 'gb-form-error gb-drawer-note' : 'gb-form-info gb-drawer-note'} role={note.error ? 'alert' : 'status'}>
+            {note.text}
+          </p>
+        )}
 
         <div className="gb-drawer-foot">
           <span className="gb-choice-desc">Boards are kept for 30 days after the last visit.</span>

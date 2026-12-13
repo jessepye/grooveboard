@@ -2,14 +2,23 @@
 //
 //   pk               sk                 what
 //   B#<board>        M                  settings (title, pages, background), item and byte
-//                                       counts, expiresAt (30 days after last open or change)
+//                                       counts, expiresAt (30 days after last open or change);
+//                                       for a board an account made: keyHash (its creator
+//                                       key's hash), ownerId, and trashedAt while in the trash
 //   B#<board>        I#<page>#<item>    one item: its JSON in `j`, its update time in `u`
 //   B#<board>        C#<connection>     someone on the board: name, color, page, expiresAt
 //   C#<connection>   C                  a connection: its board, IP hash, rate-limit window
 //   IP#<hash>        C#<connection>     counts connections per IP address
 //
 // Accounts keep their settings and boards lists in the same table, under U#<user>
-// (accounts.ts).
+// (accounts.ts). The index "owner" (ownerId → the board's M item, with its title and
+// trashedAt) lists the boards an account made; only M items carry ownerId, so it holds
+// nothing else, and only a title change or the trash writes to it.
+//
+// The trash: trashedAt set, expiresAt LIMITS.trashDays later, so TTL and the cleanup
+// function delete it then like any expired board. "Delete forever" keeps the M item as a
+// tombstone (trashedAt, no owner, expiresAt now) so the board can't be opened until TTL
+// removes it, typically within a day or two, and the cleanup function the rest.
 //
 // Items have no expiry of their own. When a board's settings item expires (DynamoDB's
 // TTL deletes it), the cleanup function sees that in the table's stream and deletes the
@@ -29,7 +38,10 @@ import {
   QueryCommand, UpdateCommand, type NativeAttributeValue,
 } from '@aws-sdk/lib-dynamodb'
 import { DEFAULT_META, LIMITS, type BoardMeta, type Item, type PagedItem } from '@grooveboard/shared'
-import { CONNECTION_TTL_MS, DAY_MS, itemBytes, type AddResult, type BoardConnection, type ConnectionRecord, type Store } from './types'
+import {
+  CONNECTION_TTL_MS, DAY_MS, itemBytes,
+  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Store,
+} from './types'
 import type { BoardLimits } from './memory'
 
 type Row = Record<string, NativeAttributeValue>
@@ -39,6 +51,8 @@ const C = (conn: string) => `C#${conn}`
 const IP = (hash: string) => `IP#${hash}`
 const I = (page: number, id: string) => `I#${page}#${id}`
 const META = 'M'
+/** The index of boards by owner (the template's GlobalSecondaryIndexes). */
+export const OWNER_INDEX = 'owner'
 const seconds = (ms: number) => Math.floor(ms / 1000)
 const windowOf = (now: number) => Math.floor(now / (LIMITS.rateWindowSeconds * 1000))
 const isConditionFailure = (err: unknown) =>
@@ -171,26 +185,49 @@ export class DynamoStore implements Store {
 
   async setMeta(board: string, meta: Partial<BoardMeta>, now: number) {
     const entries = Object.entries(meta)
-    await this.db.send(new UpdateCommand({
-      TableName: this.table, Key: { pk: B(board), sk: META },
-      UpdateExpression: `SET ${entries.map((_, i) => `#k${i} = :v${i}`).join(', ')}, expiresAt = :exp, updatedAt = :now`,
-      ExpressionAttributeNames: Object.fromEntries(entries.map(([k], i) => [`#k${i}`, k])),
-      ExpressionAttributeValues: {
-        ...Object.fromEntries(entries.map(([, v], i) => [`:v${i}`, v])),
-        ':exp': retention(now), ':now': now,
-      },
-    }))
+    try {
+      await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { pk: B(board), sk: META },
+        UpdateExpression: `SET ${entries.map((_, i) => `#k${i} = :v${i}`).join(', ')}, expiresAt = :exp, updatedAt = :now`,
+        ConditionExpression: 'attribute_not_exists(trashedAt)',
+        ExpressionAttributeNames: Object.fromEntries(entries.map(([k], i) => [`#k${i}`, k])),
+        ExpressionAttributeValues: {
+          ...Object.fromEntries(entries.map(([, v], i) => [`:v${i}`, v])),
+          ':exp': retention(now), ':now': now,
+        },
+      }))
+      return true
+    } catch (err) {
+      if (isConditionFailure(err)) return false
+      throw err
+    }
   }
 
-  async touchBoard(board: string, now: number) {
-    await this.db.send(new UpdateCommand({
-      TableName: this.table, Key: { pk: B(board), sk: META },
-      UpdateExpression: 'SET expiresAt = :exp',
-      ConditionExpression: 'attribute_exists(pk)',
-      ExpressionAttributeValues: { ':exp': retention(now) },
-    })).catch(err => {
-      if (!isConditionFailure(err)) throw err // a board with nothing on it has nothing to keep
-    })
+  async openBoard(board: string, now: number, keyHash?: string): Promise<BoardState> {
+    try {
+      await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { pk: B(board), sk: META },
+        UpdateExpression: 'SET expiresAt = :exp',
+        ConditionExpression: 'attribute_exists(pk) AND attribute_not_exists(trashedAt)',
+        ExpressionAttributeValues: { ':exp': retention(now) },
+      }))
+      return 'open'
+    } catch (err) {
+      if (!isConditionFailure(err)) throw err
+    }
+    // In the trash, or not started: a board with nothing on it has nothing to keep,
+    // unless its creator is here to start it.
+    if (await this.isTrashed(board)) return 'trashed'
+    if (keyHash) {
+      await this.db.send(new PutCommand({
+        TableName: this.table,
+        Item: { pk: B(board), sk: META, keyHash, expiresAt: retention(now) },
+        ConditionExpression: 'attribute_not_exists(pk)',
+      })).catch(err => {
+        if (!isConditionFailure(err)) throw err // someone started it just now
+      })
+    }
+    return 'open'
   }
 
   async addItems(board: string, page: number, items: Item[], now: number): Promise<AddResult> {
@@ -202,7 +239,7 @@ export class DynamoStore implements Store {
       await this.db.send(new UpdateCommand({
         TableName: this.table, Key: { pk: B(board), sk: META },
         UpdateExpression: 'ADD #items :n, #bytes :b SET expiresAt = :exp, updatedAt = :now',
-        ConditionExpression: '(attribute_not_exists(#items) OR #items <= :maxItems) AND (attribute_not_exists(#bytes) OR #bytes <= :maxBytes)',
+        ConditionExpression: '(attribute_not_exists(#items) OR #items <= :maxItems) AND (attribute_not_exists(#bytes) OR #bytes <= :maxBytes) AND attribute_not_exists(trashedAt)',
         ExpressionAttributeNames: { '#items': 'items', '#bytes': 'bytes' },
         ExpressionAttributeValues: {
           ':n': items.length, ':b': bytes,
@@ -212,8 +249,8 @@ export class DynamoStore implements Store {
         },
       }))
     } catch (err) {
-      if (isConditionFailure(err)) return { ok: false, reason: 'board-full' }
-      throw err
+      if (!isConditionFailure(err)) throw err
+      return { ok: false, reason: (await this.isTrashed(board)) ? 'board-deleted' : 'board-full' }
     }
     await this.batchWrite(items.map((item, i) => ({
       PutRequest: { Item: { pk: B(board), sk: I(page, item.id), j: JSON.stringify(item), u: item.u, sz: sizes[i] } },
@@ -263,7 +300,92 @@ export class DynamoStore implements Store {
     await this.batchWrite(rows.map(r => ({ DeleteRequest: { Key: { pk: r.pk, sk: r.sk } } })))
   }
 
+  // ─── ownership and the trash ──────────────────────────────────────────────
+
+  async claimBoard(board: string, keyHash: string, owner: string, now: number) {
+    return this.ifAllowed(new UpdateCommand({
+      TableName: this.table, Key: { pk: B(board), sk: META },
+      UpdateExpression: 'SET ownerId = :o, keyHash = if_not_exists(keyHash, :h), expiresAt = if_not_exists(expiresAt, :exp)',
+      ConditionExpression: 'attribute_not_exists(trashedAt) AND (attribute_not_exists(pk) OR keyHash = :h) AND (attribute_not_exists(ownerId) OR ownerId = :o)',
+      ExpressionAttributeValues: { ':o': owner, ':h': keyHash, ':exp': retention(now) },
+    }))
+  }
+
+  async ownedBoards(owner: string): Promise<OwnedBoard[]> {
+    const rows: Row[] = []
+    let ExclusiveStartKey: Row | undefined
+    do {
+      const res = await this.db.send(new QueryCommand({
+        TableName: this.table, IndexName: OWNER_INDEX,
+        KeyConditionExpression: 'ownerId = :o',
+        ExpressionAttributeValues: { ':o': owner },
+        ExclusiveStartKey,
+      }))
+      rows.push(...(res.Items ?? []))
+      ExclusiveStartKey = res.LastEvaluatedKey
+    } while (ExclusiveStartKey)
+    return rows
+      .filter(r => r.sk === META && String(r.pk).startsWith('B#'))
+      .map(r => ({
+        id: String(r.pk).slice(2),
+        title: r.title ?? DEFAULT_META.title,
+        ...(r.trashedAt === undefined ? {} : { trashedAt: Number(r.trashedAt) }),
+      }))
+  }
+
+  async trashBoard(board: string, owner: string, now: number) {
+    return this.ifAllowed(new UpdateCommand({
+      TableName: this.table, Key: { pk: B(board), sk: META },
+      UpdateExpression: 'SET trashedAt = :now, expiresAt = :exp',
+      ConditionExpression: 'ownerId = :o AND attribute_not_exists(trashedAt)',
+      ExpressionAttributeValues: { ':o': owner, ':now': now, ':exp': seconds(now + LIMITS.trashDays * DAY_MS) },
+    }))
+  }
+
+  async restoreBoard(board: string, owner: string, now: number) {
+    return this.ifAllowed(new UpdateCommand({
+      TableName: this.table, Key: { pk: B(board), sk: META },
+      UpdateExpression: 'REMOVE trashedAt SET expiresAt = :exp',
+      ConditionExpression: 'ownerId = :o AND attribute_exists(trashedAt)',
+      ExpressionAttributeValues: { ':o': owner, ':exp': retention(now) },
+    }))
+  }
+
+  async destroyBoard(board: string, owner: string, now: number): Promise<BoardState | null> {
+    try {
+      const res = await this.db.send(new UpdateCommand({
+        TableName: this.table, Key: { pk: B(board), sk: META },
+        UpdateExpression: 'SET trashedAt = if_not_exists(trashedAt, :now), expiresAt = :gone REMOVE ownerId, keyHash',
+        ConditionExpression: 'ownerId = :o',
+        ExpressionAttributeValues: { ':o': owner, ':now': now, ':gone': seconds(now) },
+        ReturnValues: 'ALL_OLD',
+      }))
+      return res.Attributes?.trashedAt === undefined ? 'open' : 'trashed'
+    } catch (err) {
+      if (isConditionFailure(err)) return null
+      throw err
+    }
+  }
+
   // ─── helpers ──────────────────────────────────────────────────────────────
+
+  private async isTrashed(board: string) {
+    const res = await this.db.send(new GetCommand({
+      TableName: this.table, Key: { pk: B(board), sk: META }, ConsistentRead: true, ProjectionExpression: 'trashedAt',
+    }))
+    return res.Item?.trashedAt !== undefined
+  }
+
+  /** Runs a conditional update: true if the condition held. */
+  private async ifAllowed(cmd: UpdateCommand) {
+    try {
+      await this.db.send(cmd)
+      return true
+    } catch (err) {
+      if (isConditionFailure(err)) return false
+      throw err
+    }
+  }
 
   private async uncount(board: string, n: number, bytes: number) {
     if (n === 0) return
@@ -339,8 +461,16 @@ export async function createTable(client: DynamoDBClient, table: string) {
   await client.send(new CreateTableCommand({
     TableName: table,
     BillingMode: 'PAY_PER_REQUEST',
-    AttributeDefinitions: [{ AttributeName: 'pk', AttributeType: 'S' }, { AttributeName: 'sk', AttributeType: 'S' }],
+    AttributeDefinitions: [
+      { AttributeName: 'pk', AttributeType: 'S' }, { AttributeName: 'sk', AttributeType: 'S' },
+      { AttributeName: 'ownerId', AttributeType: 'S' },
+    ],
     KeySchema: [{ AttributeName: 'pk', KeyType: 'HASH' }, { AttributeName: 'sk', KeyType: 'RANGE' }],
+    GlobalSecondaryIndexes: [{
+      IndexName: OWNER_INDEX,
+      KeySchema: [{ AttributeName: 'ownerId', KeyType: 'HASH' }],
+      Projection: { ProjectionType: 'INCLUDE', NonKeyAttributes: ['title', 'trashedAt'] },
+    }],
   }))
   for (let i = 0; i < 50; i++) {
     const { Table } = await client.send(new DescribeTableCommand({ TableName: table }))

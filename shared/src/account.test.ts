@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { checkPrefs, mergeBoards, parseBoardsBody, parsePrefsBody, samePrefs, type UserPrefs } from './account'
+import { checkPrefs, mergeBoards, parseBoardsBody, parseClaimsBody, parsePrefsBody, samePrefs, trashEndsAt, type UserPrefs } from './account'
 import { LIMITS } from './limits'
 
 const NOW = Date.UTC(2026, 11, 13)
@@ -74,3 +74,25 @@ describe('account boards', () => {
     ])
   })
 })
+
+describe('claims and the trash', () => {
+  const key = (n: number) => String(n).padStart(43, 'k')
+
+  it('accepts claims of a board id and its creator key, each board once', () => {
+    const r = parseClaimsBody({ claims: [{ board: id(1).toUpperCase(), key: key(1), extra: 1 }, { board: id(1), key: key(2) }, { board: id(2), key: key(3) }] })
+    expect(r).toEqual({ ok: true, value: [{ board: id(1), key: key(2) }, { board: id(2), key: key(3) }] })
+  })
+
+  it('refuses claims without a board id or a creator key, and too many or none', () => {
+    expect(parseClaimsBody({ claims: [{ board: '42', key: key(1) }] }).ok).toBe(false)
+    expect(parseClaimsBody({ claims: [{ board: id(1), key: 'guess' }] }).ok).toBe(false)
+    expect(parseClaimsBody({ claims: [] }).ok).toBe(false)
+    expect(parseClaimsBody({ claims: Array.from({ length: LIMITS.maxBoardsPerRequest + 1 }, (_, i) => ({ board: id(i), key: key(i) })) }).ok).toBe(false)
+    expect(parseClaimsBody({}).ok).toBe(false)
+  })
+
+  it('says when a board in the trash is deleted for good', () => {
+    expect(trashEndsAt({ id: id(1), title: '', trashedAt: NOW })).toBe(NOW + LIMITS.trashDays * 24 * 3600_000)
+  })
+})
+

@@ -19,9 +19,12 @@ import {
 } from '@aws-sdk/lib-dynamodb'
 import { LIMITS, byOpenedAt, checkPrefs, type AccountData, type SavedBoard, type UserPrefs } from '@grooveboard/shared'
 
+/** What the account's own rows hold (the boards it owns are the boards' own: Store.ownedBoards). */
+export type AccountRows = Pick<AccountData, 'prefs' | 'boards'>
+
 export interface AccountStore {
   /** Settings (null until first saved) and boards, newest first. Empty for a new account. */
-  get(user: string): Promise<AccountData>
+  get(user: string): Promise<AccountRows>
   setPrefs(user: string, prefs: UserPrefs, now: number): Promise<void>
   /** Adds boards to the list, or updates those it has where the given copy was opened
    * later. When the list passes its limit, the boards opened longest ago go. */
@@ -45,7 +48,7 @@ export class MemoryAccounts implements AccountStore {
     return a
   }
 
-  async get(user: string): Promise<AccountData> {
+  async get(user: string): Promise<AccountRows> {
     const a = this.accounts.get(user)
     return { prefs: a?.prefs ? { ...a.prefs } : null, boards: a ? [...a.boards.values()].map(b => ({ ...b })).sort(byOpenedAt) : [] }
   }
@@ -90,7 +93,7 @@ export class DynamoAccounts implements AccountStore {
     this.db = DynamoDBDocumentClient.from(client, { marshallOptions: { removeUndefinedValues: true } })
   }
 
-  async get(user: string): Promise<AccountData> {
+  async get(user: string): Promise<AccountRows> {
     const rows = await this.rows(user)
     const account = rows.find(r => r.sk === ACCOUNT)
     const boards = rows.filter(r => String(r.sk).startsWith('B#')).map(toBoard).sort(byOpenedAt)

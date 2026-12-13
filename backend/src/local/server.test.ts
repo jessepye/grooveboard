@@ -108,7 +108,7 @@ describe('local accounts (the stand-in for Cognito and the accounts API)', () =>
     expect((await fetch(`${base}/api/me/boards`, { method: 'POST', headers: auth, body: JSON.stringify({ boards: [board] }) })).status).toBe(204)
     const me = await fetch(`${base}/api/me`, { headers: auth })
     expect(me.headers.get('cache-control')).toBe('no-store')
-    expect(await me.json()).toEqual({ prefs: null, boards: [board] })
+    expect(await me.json()).toEqual({ prefs: null, boards: [board], owned: [], trash: [] })
 
     const refreshed = await call('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: tokens.RefreshToken } })
     expect(refreshed.body.AuthenticationResult).toMatchObject({ AccessToken: expect.any(String) })
@@ -119,6 +119,41 @@ describe('local accounts (the stand-in for Cognito and the accounts API)', () =>
       .toBe('NotAuthorizedException')
     expect((await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })).body.__type)
       .toBe('NotAuthorizedException')
+  })
+
+  it('sends everyone on a board away when its owner deletes it, and keeps them out', async () => {
+    server = await startLocalServer({ port: 0 })
+    const base = `http://127.0.0.1:${server.port}`
+    const call = cognito(base)
+    const email = 'maker@example.com'
+    await call('SignUp', { Username: email, Password: 'long enough' })
+    await call('ConfirmSignUp', { Username: email, ConfirmationCode: server.cognito.sent.get(email) })
+    const signIn = await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })
+    const auth = { authorization: `Bearer ${(signIn.body.AuthenticationResult as { AccessToken: string }).AccessToken}`, 'content-type': 'application/json' }
+    const url = `ws://127.0.0.1:${server.port}/?board=${BOARD}`
+    const key = 'K'.repeat(43)
+
+    const maker = client(url)
+    await maker.opened
+    maker.send({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', key })
+    await maker.until(m => m.some(x => x.type === 'state'))
+    const guest = client(url)
+    await guest.opened
+    guest.send({ type: 'hello', name: 'Brave Otter', color: '#4FB3E8' })
+    await guest.until(m => m.some(x => x.type === 'state'))
+
+    const claim = await fetch(`${base}/api/me/claims`, { method: 'POST', headers: auth, body: JSON.stringify({ claims: [{ board: BOARD, key }] }) })
+    expect(await claim.json()).toEqual({ owned: [BOARD] })
+    expect((await fetch(`${base}/api/me/boards/${BOARD}/trash`, { method: 'POST', headers: auth })).status).toBe(204)
+    const closed = new Promise<void>(resolve => guest.ws.on('close', () => resolve()))
+    await guest.until(m => m.some(x => x.type === 'error' && x.code === 'board-deleted'))
+    await closed
+
+    const late = client(url)
+    await late.opened
+    late.send({ type: 'hello', name: 'Calm Owl', color: '#5DD0A8' })
+    await late.until(m => m.some(x => x.type === 'error'))
+    expect(late.inbox).toEqual([{ type: 'error', code: 'board-deleted', message: 'This board was deleted.' }])
   })
 
   it('resets a forgotten password with a code', async () => {

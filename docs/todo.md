@@ -16,6 +16,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [ ] Try it on an iPad (Safari, with an Apple Pencil if there is one) and a touch-screen Chromebook: draw with a hand resting on the screen, pinch, tap a note and type with the on-screen keyboard, double-tap and hold still with the Pencil, rotate the screen
 - [ ] Run Actions → AWS breaker → `status` once, to see the estimates
 - [ ] After the accounts deploy: create an account on `grooveboard.online` (the code email arrives, maybe in spam), sign in on a second device and see the same boards and name, reset the password, delete the account
+- [ ] After the trash deploy: check the `owner` index finished building (DynamoDB → Tables → Indexes), start a board signed in, open it in a second browser, delete it (the second browser is sent away), restore it from the trash, delete it forever; delete an account that has boards and check they're gone
 
 ---
 
@@ -59,6 +60,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [x] "Wrong email or password" whether or not the account exists; sign-up under 13 refused (asked the same way for everyone, not kept)
 - [x] Accounts API: validated bodies (`shared/src/account.ts`), 1,000 boards a list, stage throttle, and the cost breaker switches it off with the realtime service
 - [x] The user pool is kept if the stack goes (Retain, deletion protection)
+- [x] Only the account that made a board can delete it: its claim needs the board's creator key, which only the browser that started it has (the service keeps a hash)
 - [ ] Sign-up spam: Cognito's 50-a-day email cap bounds it today; add a CAPTCHA or a WAF rate rule before moving email to SES
 
 ### Credential leaks
@@ -75,6 +77,8 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - Board history and restore
 - Keep the boards on an account's list past 30 days (today a board on someone's list still expires 30 days after it was last opened)
 - Change an account's email or password while signed in (today: "Forgot your password?")
+- Delete a board made signed out without signing in (today the creator has to sign in on that browser, which claims it; boards from before accounts belong to nobody and can only come off a list)
+- Hand a board to another account, or let a group own it (a class's teacher)
 - Monetization (no ads before accounts)
 - Move the realtime service to one small always-on server (Lightsail, ~$5–12/month flat; EC2 later if needed), when real use makes API Gateway's per-message bill the main cost. API Gateway bills every copy sent to the others on a board, so a class of 25 costs ~$1–1.50 an hour, and one class a day would reach the $50/month breaker. On a server the messages are free. Small change: `backend/src/local/server.ts` already runs the same `app.ts` on `ws`; add Caddy for HTTPS on `ws.grooveboard.online` and a systemd service; keep S3 + CloudFront and DynamoDB (boards stay in DynamoDB, so moving again is a DNS change). Break-even ~5–10 class-hours a month. Serverless stays while traffic is near zero (Dec 2026). Alternative to compare: Cloudflare Durable Objects (outgoing WebSocket messages free).
 - Metrics and tracing (logs are structured JSON already)
@@ -88,6 +92,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 
 ## Done
 
+- Deleting boards, and the trash (Dec 2026): a board belongs to the account that made it (claimed with a creator key from the browser that started it, at once or at the next sign-in there). Its owner can delete it from its card on the landing page or in the drawer: it goes to the trash, where nobody can open it (anyone on it is sent away, and sees "This board was deleted"), with Undo and a Trash dialog to restore it or delete it for good; the trash empties itself after 30 days. Deleting an account deletes every board it made. Boards from before this belong to nobody and can only be taken off a list
 - Accounts (Dec 2026): Create an account and Sign in work. Email and password through Amazon Cognito, with a code by email to confirm and to reset a forgotten password; under 13 can't sign up (a birth month and year asked of everyone, not kept). An account keeps your boards list and settings (made-up name and color, theme, toolbar, switches), so they're the same on every device; signing in moves this device's boards into it. "Your account" on the landing page signs out or deletes the account. Built as the app's own forms calling Cognito, and an accounts API (`api.grooveboard.online`, HTTP API + Lambda, in the boards' table); the breaker covers it; `npm run dev` stands in for Cognito and prints the codes
 - Landing page (Dec 2026): `/` no longer starts a board straight away. New here: what GrooveBoard is, a big "Start a new board" button and how it works. Coming back: "Welcome back, anonymous user", the same button, the boards opened on this device (search once the list is long; a note when one may have expired), and a note that the list is only on this device, with Create an account and Sign in. Sign in and Create account are in the header too; accounts aren't built, so they say "coming soon". `/new` starts a board (the about and Jamboard pages link there; robots.txt keeps crawlers off it). A home button on the board's top bar (and the drawer's logo) goes back to `/`. On a phone the top bar takes two rows, so the title and the settings button are no longer squeezed off the screen
 - Toolbar on its best side (Dec 2026): "Auto", the new default, puts the toolbar down the left or along the bottom, whichever leaves the page more room with every tool in reach (along the bottom on a tablet held upright or a phone held sideways), and moves it when the screen turns. A side picked in Settings stays. Settings saved before then keep a side picked by hand; the old default, left, becomes Auto. The bottom toolbar only scrolls sideways on screens narrower than it, so its menus are no longer cut off on screens 500 to 720px wide

@@ -6,16 +6,17 @@ import { defaultBoardTitle } from '@grooveboard/shared'
 import { Whiteboard } from './Whiteboard'
 import { BoardSession } from '../realtime/session'
 import { FakeSocket } from '../test/fakeSocket'
-import type { Prefs } from '../lib/prefs'
+import type { BoardList, Prefs } from '../lib/prefs'
+import { memoryBoards } from '../test/fakeServices'
 import { useSessionSnapshot } from '../realtime/useBoardSession'
 
 const BOARD = '6f1c2a4e-8b3d-4c5e-9f70-112233445566'
 const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbarSide: 'left', showCursors: true, snapShapes: false }
 
-function Harness({ session, onHome = () => {}, initialPrefs = PREFS }: { session: BoardSession; onHome?: () => void; initialPrefs?: Prefs }) {
+function Harness({ session, onHome = () => {}, initialPrefs = PREFS, boards }: { session: BoardSession; onHome?: () => void; initialPrefs?: Prefs; boards?: BoardList }) {
   const snapshot = useSessionSnapshot(session)
   const [prefs, setPrefs] = useState(initialPrefs)
-  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} onHome={onHome} />
+  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} boards={boards} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} onHome={onHome} />
 }
 
 let session: BoardSession
@@ -519,6 +520,37 @@ describe('Whiteboard', () => {
       socket.receive({ type: 'error', code: 'room-full', message: 'full' })
     })
     expect(screen.getByRole('heading', { name: /lots of people/i })).toBeInTheDocument()
+  })
+
+  it('says when the board was deleted, and offers to take it off your list', async () => {
+    const boards = memoryBoards([{ id: BOARD, title: 'Volcano', openedAt: Date.now() }])
+    const onHome = vi.fn()
+    render(<Harness session={session} boards={boards} onHome={onHome} />)
+    act(() => {
+      socket.open()
+      socket.receive({ type: 'error', code: 'board-deleted', message: 'This board was deleted.' })
+    })
+    expect(screen.getByRole('dialog', { name: 'This board was deleted' })).toHaveTextContent('The person who made it deleted it')
+    await userEvent.click(screen.getByRole('button', { name: 'Take it off my list of boards' }))
+    expect(boards.list()).toEqual([])
+    expect(onHome).toHaveBeenCalled()
+  })
+
+  it('lets the owner restore a board from their trash, and opens it again', async () => {
+    const boards = memoryBoards()
+    const trash = [{ id: BOARD, title: 'Volcano', trashedAt: Date.now() }]
+    boards.trash = () => trash
+    boards.restoreBoard = vi.fn(async () => {})
+    render(<Harness session={session} boards={boards} />)
+    act(() => {
+      socket.open()
+      socket.receive({ type: 'error', code: 'board-deleted', message: 'This board was deleted.' })
+    })
+    expect(screen.getByRole('dialog', { name: 'This board is in your trash' })).toHaveTextContent('deleted for good on')
+    await userEvent.click(screen.getByRole('button', { name: 'Restore it' }))
+    expect(boards.restoreBoard).toHaveBeenCalledWith(BOARD)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(FakeSocket.last).not.toBe(socket) // joining again
   })
 
   it('tells you when the board is full', () => {

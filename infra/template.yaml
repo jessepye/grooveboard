@@ -297,7 +297,11 @@ Resources:
   # ─────────────────────────────────────────────────────────────── the board data
   # One table (backend/src/store/dynamo.ts has the layout). Boards expire 30 days after
   # they were last opened: TTL removes the board's settings item, and its stream starts
-  # the cleanup function, which removes the rest.
+  # the cleanup function, which removes the rest. A board in its owner's trash expires
+  # 30 days after it went there, the same way.
+  #
+  # The "owner" index lists the boards each account made (only their settings items
+  # carry ownerId): the trash, and deleting them all with the account.
   Table:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -307,11 +311,21 @@ Resources:
           AttributeType: S
         - AttributeName: sk
           AttributeType: S
+        - AttributeName: ownerId
+          AttributeType: S
       KeySchema:
         - AttributeName: pk
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: owner   # backend/src/store/dynamo.ts OWNER_INDEX
+          KeySchema:
+            - AttributeName: ownerId
+              KeyType: HASH
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes: [title, trashedAt]
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
@@ -601,6 +615,38 @@ Resources:
       AuthorizationType: JWT
       AuthorizerId: !Ref AccountAuthorizer
       Target: !Sub integrations/${AccountIntegration}
+  AccountClaimsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/claims
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountTrashBoardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/boards/{id}/trash
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountRestoreBoardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/boards/{id}/restore
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountDeleteForeverRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: DELETE /me/trash/{id}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
 
   # The cost breaker throttles this stage to 0 to switch it off, like the WebSocket one.
   AccountStage:
@@ -643,13 +689,14 @@ Resources:
   AccountFunction:
     Type: AWS::Serverless::Function
     Properties:
-      Description: GrooveBoard accounts API (an account's settings and boards list)
+      Description: GrooveBoard accounts API (an account's settings, boards list and trash)
       CodeUri: ../backend/dist/account/
       MemorySize: 256   # keep in step with the breaker's ACCOUNT_MEMORY_MB
-      Timeout: 10
+      Timeout: 29   # API Gateway waits 30 s; deleting an account deletes all its boards
       Environment:
         Variables:
           USER_POOL_ID: !Ref UserPool
+          WS_MANAGEMENT_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live
       Policies:
         - DynamoDBCrudPolicy:
             TableName: !Ref Table
@@ -657,6 +704,9 @@ Resources:
             - Effect: Allow
               Action: cognito-idp:AdminDeleteUser   # "Delete my account"
               Resource: !GetAtt UserPool.Arn
+            - Effect: Allow
+              Action: execute-api:ManageConnections   # sends everyone away from a deleted board
+              Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/live/*/@connections/*
 
   AccountPermission:
     Type: AWS::Lambda::Permission

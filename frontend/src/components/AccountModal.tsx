@@ -338,8 +338,9 @@ export function AccountModal({ action, account, me, onClose }: AccountModalProps
         <Modal title="Delete your account?" onClose={onClose}>
           <div className="gb-form">
             <p>
-              This deletes your account, its settings and its list of boards, and it can’t be undone. The boards
-              themselves stay: anyone with their links can still open them, until they expire.
+              This deletes your account, its settings and its list of boards, and every board you made with
+              it, including the ones in your trash. Nobody will be able to open them any more. It can’t
+              be undone. Boards other people made stay theirs.
             </p>
             {feedback}
           </div>

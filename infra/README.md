@@ -10,6 +10,7 @@ browser ── https://grooveboard.online ──▶ CloudFront ──▶ S3 (the
         │                                                                └─ sends changes to the board's other connections
         ├─ Cognito (sign-up, sign-in, codes by email)
         └─ https://api.grooveboard.online ──▶ API Gateway (HTTP, checks the Cognito token) ──▶ Lambda "account" ──▶ DynamoDB
+                                                                                                  └─ closes connections to boards their owner deleted
 DynamoDB TTL (30 days) ──▶ stream ──▶ Lambda "cleanup" (deletes expired boards)
 every 5 minutes ──▶ Lambda "breaker" (prices the usage; switches the realtime service and accounts API off when over budget)
 ```
@@ -86,7 +87,8 @@ with Node 26, the AWS CLI and the SAM CLI.
 Optional accounts (design: `docs/architecture.md`, "Accounts") are a Cognito user pool and
 the accounts API at `https://api.grooveboard.online`: an API Gateway HTTP API that checks
 the Cognito token, then one Lambda function that keeps each account's boards list and
-settings in the boards' DynamoDB table. Their stack outputs are `UserPoolId`,
+settings in the boards' DynamoDB table, and claims, trashes, restores and deletes the boards
+the account made. Their stack outputs are `UserPoolId`,
 `UserPoolClientId`, `CognitoUrl` and `AccountApiUrl`; `deploy.sh` builds the website with them.
 
 - **The user pool is never deleted with the stack.** It has deletion protection and is kept
@@ -94,7 +96,19 @@ settings in the boards' DynamoDB table. Their stack outputs are `UserPoolId`,
   accounts. Some changes to a user pool's settings replace it: read the change set first.
   To find someone (to help them, or because they asked to be removed): Cognito → User pools
   → `grooveboard-users` → Users, by email. Deleting a user there leaves their boards list in
-  the table (keyed by the user's `sub`); "Delete account" in the app removes both.
+  the table (keyed by the user's `sub`), and their boards owned by an account nobody can sign
+  in to (they still expire 30 days after the last visit); "Delete account" in the app removes
+  the list, the settings and the boards.
+- **Boards an account made** carry its id (`ownerId`) on their settings item, and the
+  table's `owner` index (sparse: only owned boards are in it, with their title and
+  `trashedAt`) lists them. The index is written only when a board is claimed, renamed,
+  trashed, restored or deleted, not on every visit. When the account function deletes a
+  board (to the trash, for good, or with the account), it also closes the connections of
+  anyone on it, through the WebSocket API's management endpoint (`WS_MANAGEMENT_ENDPOINT`,
+  allowed `execute-api:ManageConnections`).
+- **The first deploy with the `owner` index** has DynamoDB build it on the existing table
+  (a few minutes for a small table; the deploy waits). Until it is built, the app's list of
+  owned boards and the trash read as empty.
 - **Email:** Cognito sends the codes itself, from `no-reply@verificationemail.com`, and allows
   about **50 emails a day** for the whole pool. Past that, sign-ups and password resets say
   "GrooveBoard can't send any more emails today" until the next day. Some school email systems may also filter

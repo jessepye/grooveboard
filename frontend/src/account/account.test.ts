@@ -175,6 +175,96 @@ describe('signed in', () => {
   })
 })
 
+describe('boards you made, and the trash', () => {
+  it('claims the boards started on this browser when someone signs in, and drops the keys', async () => {
+    const sub = services.addUser(EMAIL, PASSWORD)
+    const { account, keys } = testAccount(services)
+    const mine = keys.make(id(1))
+    services.startBoard(id(1), mine, 'Started signed out')
+    keys.make(id(2)) // started, but nobody drew on it yet
+    keys.make(id(3))
+    services.startBoard(id(3), 'someone-elses-key-0000000000000000000000000', 'Not mine')
+    await account.signIn(EMAIL, PASSWORD)
+    expect(services.boards.get(id(1))!.owner).toBe(sub)
+    expect(services.boards.get(id(2))!.owner).toBe(sub) // claimed before its first hello
+    expect(services.boards.get(id(3))!.owner).toBeUndefined()
+    expect(keys.waiting()).toEqual([])
+    account.boards.remember({ id: id(1), title: 'Started signed out', openedAt: T })
+    account.boards.remember({ id: id(3), title: 'Not mine', openedAt: T })
+    expect(account.boards.list().map(b => [b.id, b.owned ?? false])).toEqual([[id(1), true], [id(3), false]])
+  })
+
+  it('claims a board started while signed in a moment later, and keeps trying when offline', async () => {
+    services.addUser(EMAIL, PASSWORD)
+    const { account, keys } = testAccount(services)
+    await account.signIn(EMAIL, PASSWORD)
+    vi.useFakeTimers()
+    services.online = false
+    const key = account.startBoard(id(1))
+    expect(account.creatorKey(id(1))).toBe(key)
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(keys.waiting()).toHaveLength(1) // not sent yet
+    services.online = true
+    await account.sync({ force: true })
+    expect(keys.waiting()).toEqual([])
+    expect(account.creatorKey(id(1))).toBeUndefined()
+    expect(services.boards.get(id(1))!.owner).toBeDefined()
+  })
+
+  it('moves a board to the trash and back, and deletes it for good', async () => {
+    services.addUser(EMAIL, PASSWORD)
+    const { account } = testAccount(services)
+    await account.signIn(EMAIL, PASSWORD)
+    account.startBoard(id(1))
+    account.boards.remember({ id: id(1), title: 'Volcanoes', openedAt: T })
+    await account.flush()
+
+    await account.boards.deleteBoard(id(1))
+    expect(account.boards.list()).toEqual([])
+    expect(account.boards.trash()).toMatchObject([{ id: id(1), title: 'Volcanoes' }])
+    expect(services.boards.get(id(1))!.trashedAt).toBeDefined()
+
+    await account.boards.restoreBoard(id(1))
+    expect(account.boards.list()).toMatchObject([{ id: id(1), title: 'Volcanoes', owned: true }])
+    expect(account.boards.trash()).toEqual([])
+
+    await account.boards.deleteBoard(id(1))
+    await account.boards.deleteForever(id(1))
+    expect(account.boards.trash()).toEqual([])
+    expect(account.boards.list()).toEqual([])
+    await account.flush()
+    expect(services.boards.get(id(1))!.gone).toBe(true)
+    expect(services.kept(EMAIL)!.boards).toEqual([])
+  })
+
+  it('reads the trash another device filled', async () => {
+    services.addUser(EMAIL, PASSWORD)
+    const { account } = testAccount(services)
+    await account.signIn(EMAIL, PASSWORD)
+    account.startBoard(id(1))
+    account.boards.remember({ id: id(1), title: 'Shared', openedAt: T })
+    await account.flush()
+    const other = testAccount(services).account
+    await other.signIn(EMAIL, PASSWORD)
+    await other.boards.deleteBoard(id(1))
+    account.boards.refresh()
+    await vi.waitFor(() => expect(account.boards.trash().map(b => b.id)).toEqual([id(1)]))
+    expect(account.boards.list()).toEqual([])
+  })
+
+  it('can’t delete a board it didn’t make, or any board when signed out', async () => {
+    const signedOut = testAccount(services).account
+    await expect(signedOut.boards.deleteBoard(id(1))).rejects.toThrow()
+    services.addUser(EMAIL, PASSWORD)
+    const { account } = testAccount(services)
+    await account.signIn(EMAIL, PASSWORD)
+    services.startBoard(id(2), undefined, 'Someone else’s')
+    account.boards.remember({ id: id(2), title: 'Someone else’s', openedAt: T })
+    await expect(account.boards.deleteBoard(id(2))).rejects.toMatchObject({ status: 404 })
+    expect(account.boards.list().map(b => b.id)).toEqual([id(2)])
+  })
+})
+
 describe('the Cognito client', () => {
   it('calls Cognito’s JSON API with the client id, and gives errors in plain words', async () => {
     const fetch = vi.fn(async () => new Response(JSON.stringify({ __type: 'com.amazonaws#CodeMismatchException', message: 'Invalid code' }), { status: 400 }))

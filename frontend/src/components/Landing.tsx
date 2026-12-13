@@ -3,18 +3,20 @@
 // - coming back: "Welcome back", the same button, and your boards: those opened on this
 //   device, or, signed in, your account's, the same on every device.
 // Starting a board is one press in both. Sign in and Create account are in the header
-// (AccountModal); signed in, the header has your account instead.
+// (AccountModal); signed in, the header has your account instead, and the boards you made
+// can be deleted, into your trash (TrashModal), with a moment to undo.
 
 import { useEffect, useState } from 'react'
 import { LIMITS, boardTitle, initials } from '@grooveboard/shared'
 import type { Account } from '../account/account'
-import { useAccount, useBoards } from '../account/useAccount'
+import { useAccount, useBoards, useTrash } from '../account/useAccount'
 import { STICKY_COLORS } from '../drawing/gestures'
-import type { RecentBoard } from '../lib/prefs'
+import type { BoardList, RecentBoard } from '../lib/prefs'
 import { NEW_BOARD_PATH, boardPath, inPageClick } from '../lib/route'
 import { AccountModal, type AccountAction } from './AccountModal'
 import { Icon } from './Icon'
 import { LandingArt } from './LandingArt'
+import { TrashModal } from './TrashModal'
 import { timeAgo } from './constants'
 
 /** The same as index.html's title, for coming back here from a board. */
@@ -94,12 +96,12 @@ export function Landing({ account, me, onOpenBoard, onNewBoard }: LandingProps) 
               {start}
             </section>
             <YourBoards
+              boards={account.boards}
               list={list}
               where={signedIn ? 'account' : 'device'}
               loading={signedIn && !loaded}
               unsaved={unsaved}
               onOpen={onOpenBoard}
-              onForget={id => account.boards.forget(id)}
             />
             {!signedIn && (
               <aside className="gb-account-callout" aria-labelledby="gb-account-callout-title">
@@ -182,6 +184,7 @@ function HowItWorks() {
 }
 
 interface YourBoardsProps {
+  boards: BoardList
   list: RecentBoard[]
   /** Where the list is kept: this device, or your account (every device). */
   where: 'device' | 'account'
@@ -190,13 +193,39 @@ interface YourBoardsProps {
   /** Some changes aren't saved to the account yet. */
   unsaved: boolean
   onOpen(id: string): void
-  onForget(id: string): void
 }
 
-function YourBoards({ list, where, loading, unsaved, onOpen, onForget }: YourBoardsProps) {
+type ListNotice = { kind: 'trashed'; id: string; title: string } | { kind: 'error'; text: string }
+
+function YourBoards({ boards, list, where, loading, unsaved, onOpen }: YourBoardsProps) {
   const [search, setSearch] = useState('')
   const [all, setAll] = useState(false)
   const [now] = useState(Date.now)
+  const trash = useTrash(boards)
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [notice, setNotice] = useState<ListNotice | null>(null)
+
+  const remove = async (b: RecentBoard, title: string) => {
+    if (!b.owned) {
+      boards.forget(b.id)
+      return
+    }
+    setNotice(null)
+    try {
+      await boards.deleteBoard(b.id)
+      setNotice({ kind: 'trashed', id: b.id, title })
+    } catch {
+      setNotice({ kind: 'error', text: `Couldn’t delete “${title}”. Check your internet connection and try again.` })
+    }
+  }
+  const undo = async (id: string, title: string) => {
+    setNotice(null)
+    try {
+      await boards.restoreBoard(id)
+    } catch {
+      setNotice({ kind: 'error', text: `Couldn’t bring “${title}” back. It’s in your trash: try again from there.` })
+    }
+  }
   const query = search.trim().toLowerCase()
   const matching = list.filter(b => boardTitle(b.title, b.id).toLowerCase().includes(query))
   const shown = all || query ? matching : matching.slice(0, FIRST_BOARDS)
@@ -240,23 +269,52 @@ function YourBoards({ list, where, loading, unsaved, onOpen, onForget }: YourBoa
                   </span>
                 </span>
               </a>
-              <button
-                className="gb-icon-btn"
-                aria-label={`Remove ${title} from this list`}
-                title={`Remove from ${where === 'account' ? 'your' : 'this'} list (the board itself stays)`}
-                onClick={() => onForget(b.id)}
-              >
-                <Icon name="x" size={14} />
-              </button>
+              {b.owned ? (
+                <button
+                  className="gb-icon-btn gb-board-delete"
+                  aria-label={`Delete ${title}`}
+                  title="Delete this board (it goes to your trash, and you can restore it)"
+                  onClick={() => void remove(b, title)}
+                >
+                  <Icon name="trash" size={15} />
+                </button>
+              ) : (
+                <button
+                  className="gb-icon-btn"
+                  aria-label={`Remove ${title} from this list`}
+                  title={`Remove from ${where === 'account' ? 'your' : 'this'} list (the board itself stays)`}
+                  onClick={() => void remove(b, title)}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              )}
             </li>
           )
         })}
       </ul>
-      {shown.length < matching.length && (
-        <button className="gb-btn gb-landing-more" onClick={() => setAll(true)}>
-          Show all {matching.length} boards
-        </button>
+      {notice?.kind === 'trashed' && (
+        <p className="gb-landing-notice" role="status">
+          “{notice.title}” is in your trash.{' '}
+          <button className="gb-link-btn" onClick={() => void undo(notice.id, notice.title)}>Undo</button>
+        </p>
       )}
+      {notice?.kind === 'error' && <p className="gb-form-error" role="alert">{notice.text}</p>}
+      {(shown.length < matching.length || trash.length > 0) && (
+        <div className="gb-landing-list-foot">
+          {shown.length < matching.length && (
+            <button className="gb-btn gb-landing-more" onClick={() => setAll(true)}>
+              Show all {matching.length} boards
+            </button>
+          )}
+          {trash.length > 0 && (
+            <button className="gb-btn gb-btn-ghost gb-trash-open" onClick={() => setTrashOpen(true)}>
+              <Icon name="trash" size={16} />
+              Trash ({trash.length})
+            </button>
+          )}
+        </div>
+      )}
+      {trashOpen && <TrashModal boards={boards} onClose={() => setTrashOpen(false)} />}
       {unsaved && <p className="gb-landing-unsaved" role="status">Some changes aren’t saved to your account yet. They will be when you’re back online.</p>}
     </section>
   )

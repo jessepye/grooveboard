@@ -10,9 +10,10 @@ import { Pointers } from '../lib/pointers'
 import { deviceBoards, type BoardList, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
+import { useTrash } from '../account/useAccount'
 import { BoardsDrawer } from './BoardsDrawer'
 import { HelpModal } from './HelpModal'
-import { RoomFull, Toast } from './Notices'
+import { BoardDeleted, RoomFull, Toast } from './Notices'
 import { PageNav, ZoomControl } from './PageControls'
 import { SIZE_RANGE, TOOLS } from './constants'
 import { PageSurface } from './PageSurface'
@@ -88,6 +89,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
   const [pointers] = useState(() => new Pointers())
   useEffect(() => pointers.listen(window), [pointers])
   const { board, status } = snapshot
+  const trash = useTrash(boards)
   const pages = Math.max(1, board.meta.pages)
   const page = Math.min(pageWanted, pages - 1)
   const toolbarSide = useToolbarSide(wrapRef, prefs.toolbarSide)
@@ -102,6 +104,11 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
       // ignore
     }
   }, [toolSettings])
+
+  // Deleted: maybe from your other device, into your trash. Ask the account.
+  useEffect(() => {
+    if (status === 'deleted') boards.refresh()
+  }, [boards, status])
 
   // Remember this board in your boards list, with its current title.
   useEffect(() => {
@@ -230,7 +237,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
         title={board.meta.title}
         defaultTitle={defaultBoardTitle(boardId)}
         onTitle={title => session.setMeta({ title })}
-        status={status === 'room-full' ? 'offline' : status}
+        status={status === 'room-full' || status === 'deleted' ? 'offline' : status}
         pending={snapshot.pending}
         canUndo={snapshot.canUndo}
         canRedo={snapshot.canRedo}
@@ -313,6 +320,21 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
       )}
 
       {status === 'room-full' && <RoomFull onRetry={() => session.rejoin()} onNewBoard={onNewBoard} />}
+      {status === 'deleted' && (
+        <BoardDeleted
+          inYourTrash={trash.find(t => t.id === boardId)}
+          onRestore={async () => {
+            await boards.restoreBoard(boardId)
+            session.rejoin()
+          }}
+          onForget={() => {
+            boards.forget(boardId)
+            onHome()
+          }}
+          onHome={onHome}
+          onNewBoard={onNewBoard}
+        />
+      )}
     </div>
   )
 }

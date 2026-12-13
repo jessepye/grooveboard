@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { LIMITS, type ServerMessage, type Stroke, type Sticky } from '@grooveboard/shared'
 import { MemoryStore } from '../store/memory'
-import { createRealtime, chunkItems, type Realtime } from './app'
+import { hashCreatorKey } from '../store/types'
+import { createRealtime, chunkItems, endBoard, type Realtime } from './app'
 import type { Sender } from './sender'
 
 const NOW = 1_800_000_000_000
@@ -252,6 +253,56 @@ describe('realtime app', () => {
     it('tells an unknown connection it has not joined', async () => {
       await say('stranger', { type: 'ping' })
       expect(sender.to('stranger')).toEqual([expect.objectContaining({ type: 'error', code: 'not-joined' })])
+    })
+  })
+
+  describe('boards with an owner, and the trash', () => {
+    const KEY = 'k'.repeat(43)
+    const deleted = (id: string) => sender.to(id).filter(m => m.type === 'error' && m.code === 'board-deleted')
+
+    it('starts a board with the hash of its creator’s key, never the key', async () => {
+      await connect('a')
+      await say('a', { type: 'hello', name: 'Happy Panda', color: '#F25B3A', key: KEY })
+      expect(await store.claimBoard(BOARD, hashCreatorKey(KEY), 'user-1', now)).toBe(true)
+      expect(JSON.stringify(await store.ownedBoards('user-1'))).not.toContain(KEY)
+    })
+
+    it('turns people away from a board in the trash, and lets them back once it’s restored', async () => {
+      await store.claimBoard(BOARD, hashCreatorKey(KEY), 'user-1', now)
+      await store.trashBoard(BOARD, 'user-1', now)
+      await join('a')
+      expect(sender.types('a')).toEqual(['error'])
+      expect(deleted('a')).toHaveLength(1)
+      expect(sender.closed).toEqual(['a'])
+      await say('a', { type: 'add', page: 0, items: [stroke('aaaaaa')] })
+      expect(await store.loadItems(BOARD)).toEqual([])
+
+      await store.restoreBoard(BOARD, 'user-1', now)
+      await join('b')
+      expect(sender.types('b')).toEqual(['welcome', 'state'])
+    })
+
+    it('ends everyone’s connection when the board goes in the trash, saying why', async () => {
+      await store.claimBoard(BOARD, hashCreatorKey(KEY), 'user-1', now)
+      await join('a')
+      await join('b', 'Brave Otter')
+      await join('c', 'Calm Fox', OTHER_BOARD)
+      await store.trashBoard(BOARD, 'user-1', now)
+      await endBoard({ store, sender, now: () => now }, BOARD)
+      expect(deleted('a')).toHaveLength(1)
+      expect(deleted('b')).toHaveLength(1)
+      expect(deleted('c')).toHaveLength(0)
+      expect(sender.closed.sort()).toEqual(['a', 'b'])
+      expect(await store.listConnections(BOARD, now)).toEqual([])
+    })
+
+    it('refuses changes that slip in after the board went in the trash', async () => {
+      await store.claimBoard(BOARD, hashCreatorKey(KEY), 'user-1', now)
+      await join('a')
+      await store.trashBoard(BOARD, 'user-1', now)
+      await say('a', { type: 'meta', meta: { title: 'still here?' } })
+      expect(deleted('a')).toHaveLength(1)
+      expect(await store.getMeta(BOARD)).toMatchObject({ title: '' })
     })
   })
 })

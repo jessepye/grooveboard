@@ -3,10 +3,13 @@ import { WS_URL } from '../config'
 import { BoardSession, type SessionSnapshot } from './session'
 
 /** Opens a board for as long as the component is on screen. Changing your name opens
- * it again, so others see the new name. */
-export function useBoardSession(boardId: string, identity: { name: string; color: string }) {
+ * it again, so others see the new name. `creatorKey`: this browser started the board. */
+export function useBoardSession(boardId: string, identity: { name: string; color: string }, creatorKey?: string) {
   const { name, color } = identity
-  const session = useMemo(() => new BoardSession({ url: WS_URL, boardId, identity: { name, color } }), [boardId, name, color])
+  const session = useMemo(
+    () => new BoardSession({ url: WS_URL, boardId, identity: { name, color }, creatorKey }),
+    [boardId, name, color, creatorKey],
+  )
 
   useEffect(() => {
     session.start()

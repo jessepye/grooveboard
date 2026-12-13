@@ -416,8 +416,9 @@ button:disabled { cursor: default; }
 .gb-section-sub { margin: 4px 0 0; font-size: 14px; color: var(--gb-ink-soft); }
 .gb-landing-search { width: 280px; max-width: 100%; height: 38px; background: var(--gb-paper); }
 .gb-landing-search input { font-size: 14px; }
-.gb-board-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.gb-board-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 14px; }
 .gb-board-card {
+  min-width: 0; /* a long title is cut short (…), not a card wider than the screen */
   display: flex; align-items: center; background: var(--gb-paper); border: var(--gb-stroke); border-radius: var(--gb-radius-lg);
   box-shadow: var(--gb-shadow-sm); transition: transform .12s, box-shadow .15s, border-color .15s;
 }
@@ -427,7 +428,23 @@ button:disabled { cursor: default; }
 .gb-board-card-text { min-width: 0; display: flex; flex-direction: column; }
 .gb-board-card-title { font-family: var(--gb-font-display); font-size: 17px; font-weight: 500; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gb-board-card-when { font-size: 13px; color: var(--gb-ink-soft); margin-top: 2px; }
-.gb-landing-more { margin-top: 16px; }
+.gb-landing-list-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.gb-landing-list-foot .gb-landing-more { margin-top: 0; }
+.gb-trash-open { margin-left: auto; color: var(--gb-ink-soft); }
+.gb-landing-notice { margin: 14px 0 0; font-size: 15px; }
+.gb-board-card .gb-board-delete { color: var(--gb-ink-soft); }
+
+/* The trash (TrashModal) and the drawer's note after deleting. */
+.gb-trash { margin-top: 12px; }
+.gb-trash-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.gb-trash-item { display: flex; align-items: center; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; padding: 12px 14px; border: var(--gb-stroke); border-radius: var(--gb-radius); background: var(--gb-bg); }
+.gb-trash-text { min-width: 0; flex: 1 1 200px; display: flex; flex-direction: column; }
+.gb-trash-title { font-family: var(--gb-font-display); font-size: 16px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-trash-when { font-size: 13px; color: var(--gb-ink-soft); margin-top: 2px; }
+.gb-trash-actions { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.gb-trash-confirm { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; font-size: 14px; font-weight: 600; }
+.gb-trash-confirm .gb-trash-actions { justify-content: flex-end; gap: 8px; }
+.gb-drawer-note { margin: 0 16px 12px; }
 
 /* Accounts: the way in from the boards list, the header's account button, and the forms. */
 .gb-account-callout {
@@ -470,8 +487,9 @@ button:disabled { cursor: default; }
 .gb-field input.gb-code { font-family: var(--gb-font-mono); font-size: 22px; letter-spacing: 0.35em; }
 .gb-form-submit { height: 44px; justify-content: center; font-size: 15px; }
 .gb-btn:disabled { opacity: .6; transform: none; }
-.gb-form .gb-form-error { color: #9E3F27; background: #FBE9E3; border-radius: var(--gb-radius); padding: 8px 12px; font-weight: 600; }
-.gb-form .gb-form-info { background: var(--gb-bg-deep); border-radius: var(--gb-radius); padding: 8px 12px; }
+.gb-form-error { color: #9E3F27; background: #FBE9E3; border-radius: var(--gb-radius); padding: 8px 12px; font-weight: 600; font-size: 14px; line-height: 1.5; margin: 12px 0 0; }
+.gb-form-info { background: var(--gb-bg-deep); border-radius: var(--gb-radius); padding: 8px 12px; font-size: 14px; line-height: 1.5; margin: 12px 0 0; }
+.gb-form .gb-form-error, .gb-form .gb-form-info { margin: 0; }
 .gb-form .gb-form-alt { text-align: center; color: var(--gb-ink-soft); }
 .gb-form .gb-form-fine { font-size: 12px; color: var(--gb-ink-soft); }
 .gb-account-switch { margin: 18px 0 0; padding-top: 14px; border-top: var(--gb-stroke); font-size: 14px; color: var(--gb-ink-soft); text-align: center; }
@@ -511,7 +529,7 @@ button:disabled { cursor: default; }
   .gb-account-callout-actions { width: 100%; }
   .gb-account-callout-actions .gb-btn-primary { flex: 1; justify-content: center; }
   .gb-landing-search { width: 100%; }
-  .gb-board-grid { grid-template-columns: 1fr; gap: 10px; }
+  .gb-board-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; }
 }
 
 /* Hover effects only where something can hover (a mouse, a trackpad): on a touch

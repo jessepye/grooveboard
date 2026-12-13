@@ -17,7 +17,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { MAX_MESSAGE_BYTES, encodeServerMessage, type ServerMessage } from '@grooveboard/shared'
 import { createAccounts } from '../account/app'
-import { createRealtime } from '../realtime/app'
+import { createRealtime, endBoard } from '../realtime/app'
 import type { Sender } from '../realtime/sender'
 import { MemoryStore } from '../store/memory'
 import { DynamoStore, createTable } from '../store/dynamo'
@@ -56,7 +56,10 @@ export async function startLocalServer({
     log,
   })
   const cognito = new LocalCognito(quiet ? undefined : (email, code) => console.log(`[accounts] Code for ${email}: ${code}`))
-  const accountsApi = createAccounts({ store: accounts, identity: cognito, log })
+  const accountsApi = createAccounts({
+    store: accounts, boards: store, identity: cognito, log,
+    endBoard: board => endBoard({ store, sender }, board),
+  })
 
   const http = createServer((req, res) => {
     serveHttp(req, res).catch(err => {

@@ -15,11 +15,11 @@ const ME = { name: 'Happy Panda', color: '#F25B3A' }
 
 function setup(boards: RecentBoard[] = [], services: FakeServices = fakeServices()) {
   const list = memoryBoards(boards)
-  const { account } = testAccount(services, list)
+  const { account, keys } = testAccount(services, list)
   const onOpenBoard = vi.fn()
   const onNewBoard = vi.fn()
   render(<Landing account={account} me={ME} onOpenBoard={onOpenBoard} onNewBoard={onNewBoard} />)
-  return { list, account, services, onOpenBoard, onNewBoard }
+  return { list, account, keys, services, onOpenBoard, onNewBoard }
 }
 
 afterEach(() => {
@@ -270,7 +270,7 @@ describe('Landing, accounts', () => {
     const { services } = await signedIn()
     await userEvent.click(screen.getByRole('button', { name: 'Your account' }))
     await userEvent.click(dialog().getByRole('button', { name: 'Delete account' }))
-    expect(screen.getByRole('dialog', { name: 'Delete your account?' })).toHaveTextContent('The boards themselves stay')
+    expect(screen.getByRole('dialog', { name: 'Delete your account?' })).toHaveTextContent('every board you made')
     await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }))
     await userEvent.click(dialog().getByRole('button', { name: 'Delete account' }))
     await userEvent.click(dialog().getByRole('button', { name: 'Delete my account' }))
@@ -290,6 +290,81 @@ describe('Landing, accounts', () => {
   it('has no such note for someone new', () => {
     setup()
     expect(screen.queryByRole('complementary')).toBeNull()
+  })
+})
+
+describe('Landing, deleting boards and the trash', () => {
+  const EMAIL = 'maker@example.com'
+  const PASSWORD = 'long enough'
+  const dialog = () => within(screen.getByRole('dialog'))
+
+  /** Signed in, with "Volcano project" made on this browser (claimed) and "Book club" someone else's. */
+  async function withBoards() {
+    const services = fakeServices()
+    services.addUser(EMAIL, PASSWORD)
+    const t = setup([], services)
+    await act(() => t.account.signIn(EMAIL, PASSWORD))
+    const key = t.account.startBoard(id(1))
+    services.startBoard(id(1), key, 'Volcano project')
+    services.startBoard(id(2), undefined, 'Book club')
+    await act(async () => {
+      t.account.boards.remember({ id: id(1), title: 'Volcano project', openedAt: Date.now() })
+      t.account.boards.remember({ id: id(2), title: 'Book club', openedAt: Date.now() - 1000 })
+      await t.account.flush()
+    })
+    return t
+  }
+
+  it('deletes a board you made into the trash, with a moment to undo; others’ boards only come off the list', async () => {
+    const { services, keys } = await withBoards()
+    expect(keys.made.size).toBe(0) // claimed, so done with
+    expect(screen.queryByRole('button', { name: 'Delete Book club' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove Book club from this list' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    expect(screen.queryByRole('link', { name: /Volcano project/ })).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('“Volcano project” is in your trash.')
+    expect(services.boards.get(id(1))?.trashedAt).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Trash (1)' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByRole('link', { name: /Volcano project/ })).toBeInTheDocument()
+    expect(services.boards.get(id(1))?.trashedAt).toBeUndefined()
+    expect(screen.queryByRole('button', { name: /Trash/ })).toBeNull()
+  })
+
+  it('restores from the trash, and deletes forever after asking', async () => {
+    const { services } = await withBoards()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Trash (1)' }))
+    expect(screen.getByRole('dialog', { name: 'Trash' })).toHaveTextContent('Volcano project')
+    expect(screen.getByRole('dialog', { name: 'Trash' })).toHaveTextContent('gone for good on')
+    await userEvent.click(dialog().getByRole('button', { name: 'Restore Volcano project' }))
+    expect(dialog().getByText('The trash is empty.')).toBeInTheDocument()
+    await userEvent.click(dialog().getByRole('button', { name: 'Done' }))
+    expect(screen.getByRole('link', { name: /Volcano project/ })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Trash (1)' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete Volcano project forever' }))
+    expect(dialog().getByRole('group', { name: 'Delete Volcano project for good?' })).toHaveTextContent('can’t be undone')
+    await userEvent.click(dialog().getByRole('button', { name: 'Keep it' }))
+    expect(services.boards.get(id(1))?.gone).toBeUndefined()
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete Volcano project forever' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete forever' }))
+    expect(dialog().getByRole('status')).toHaveTextContent('deleted for good')
+    expect(services.boards.get(id(1))?.gone).toBe(true)
+    await userEvent.click(dialog().getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('button', { name: /Trash/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Volcano project/ })).toBeNull()
+  })
+
+  it('says so when a board can’t be deleted (offline), and keeps it', async () => {
+    const { services } = await withBoards()
+    services.online = false
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t delete “Volcano project”')
+    expect(screen.getByRole('link', { name: /Volcano project/ })).toBeInTheDocument()
   })
 })
 

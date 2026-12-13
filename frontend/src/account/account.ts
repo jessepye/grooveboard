@@ -12,10 +12,17 @@
 // Changes are saved locally at once and sent shortly after, several as one request;
 // offline they wait (in localStorage) and go when the connection is back. The list
 // from the account is merged with them: for each board, the copy opened last wins.
+//
+// Boards started on this browser are claimed for the account with their creator keys
+// (lib/creatorKeys.ts), as soon as it is signed in. The account can delete the boards it
+// made: into its trash, back out, or for good. Those need the internet, and say so.
 
-import { LIMITS, mergeBoards, samePrefs, type AccountData, type SavedBoard, type UserPrefs } from '@grooveboard/shared'
+import {
+  LIMITS, mergeBoards, samePrefs, type AccountData, type SavedBoard, type TrashedBoard, type UserPrefs,
+} from '@grooveboard/shared'
 import { API_URL, COGNITO_CLIENT_ID, COGNITO_URL } from '../config'
-import { clearRecentBoards, deviceBoards, type BoardList } from '../lib/prefs'
+import { creatorKeys, type CreatorKeys } from '../lib/creatorKeys'
+import { clearRecentBoards, deviceBoards, type BoardList, type RecentBoard } from '../lib/prefs'
 import { CognitoError, createCognito, readClaims, type Cognito, type Tokens } from './cognito'
 
 const KEY = 'grooveboard:account'
@@ -36,6 +43,10 @@ interface Saved {
   pending: { boards: SavedBoard[]; forget: string[]; prefs: boolean }
   /** The list has come from the account at least once on this device. */
   loaded: boolean
+  /** The boards this account made, out of the trash. */
+  owned: string[]
+  /** This account's trash, the latest deleted first. */
+  trash: TrashedBoard[]
 }
 
 export interface AccountState {
@@ -62,6 +73,7 @@ export interface AccountDeps {
   storage?: Storage
   device?: BoardList
   clearDevice?: () => void
+  keys?: CreatorKeys
   now?: () => number
 }
 
@@ -74,7 +86,10 @@ export class Account {
   private storage: Storage | null
   private device: BoardList
   private clearDevice: () => void
+  private keys: CreatorKeys
   private now: () => number
+  /** The list as screens see it, the same array until something in it changes. */
+  private view: { from: [SavedBoard[], string[], TrashedBoard[]]; list: RecentBoard[] } | null = null
 
   private saved: Saved | null
   private state: AccountState = SIGNED_OUT
@@ -95,6 +110,7 @@ export class Account {
     this.storage = deps.storage ?? (typeof localStorage === 'undefined' ? null : localStorage)
     this.device = deps.device ?? deviceBoards
     this.clearDevice = deps.clearDevice ?? clearRecentBoards
+    this.keys = deps.keys ?? creatorKeys
     this.now = deps.now ?? Date.now
     this.saved = this.read()
     this.state = this.makeState()
@@ -145,8 +161,8 @@ export class Account {
   // ─── the boards list ─────────────────────────────────────────────────────────
 
   readonly boards: BoardList = {
-    list: () => (this.saved ? this.saved.boards : this.device.list()),
-    remember: board => (this.saved ? this.rememberBoard(board) : this.device.remember(board)),
+    list: () => (this.saved ? this.visible(this.saved) : this.device.list()),
+    remember: board => (this.saved ? this.rememberBoard({ id: board.id, title: board.title, openedAt: board.openedAt }) : this.device.remember(board)),
     forget: id => (this.saved ? this.forgetBoard(id) : this.device.forget(id)),
     subscribe: onChange => {
       const a = this.subscribe(onChange)
@@ -157,6 +173,73 @@ export class Account {
       }
     },
     where: () => (this.saved ? 'account' : 'device'),
+    trash: () => (this.saved ? this.saved.trash : this.device.trash()),
+    deleteBoard: id => this.trashBoard(id),
+    restoreBoard: id => this.restoreBoard(id),
+    deleteForever: id => this.deleteForever(id),
+    refresh: () => void this.sync({ force: true }),
+  }
+
+  /** The boards list without the boards in the trash, marking the ones this account made. */
+  private visible(s: Saved): RecentBoard[] {
+    const from: [SavedBoard[], string[], TrashedBoard[]] = [s.boards, s.owned, s.trash]
+    if (this.view && this.view.from.every((x, i) => x === from[i])) return this.view.list
+    const trashed = new Set(s.trash.map(t => t.id))
+    const owned = new Set(s.owned)
+    const list = s.boards.filter(b => !trashed.has(b.id)).map(b => (owned.has(b.id) ? { ...b, owned: true } : b))
+    this.view = { from, list }
+    return list
+  }
+
+  /** Starts a board on this browser: its creator key, so an account can claim it (now if
+   * signed in, or whenever someone signs in here). Returns the key, for the board's hello. */
+  startBoard(id: string): string {
+    const key = this.keys.make(id)
+    if (this.saved) this.schedule()
+    return key
+  }
+
+  /** The creator key of a board started on this browser and not claimed yet. */
+  creatorKey(id: string): string | undefined {
+    return this.keys.get(id)
+  }
+
+  /** Moves a board this account made to its trash. Throws ApiError (0 when offline). */
+  private async trashBoard(id: string) {
+    const s = this.signedIn()
+    await this.request('POST', `/me/boards/${encodeURIComponent(id)}/trash`)
+    if (this.saved !== s) return
+    const title = s.boards.find(b => b.id === id)?.title ?? ''
+    s.owned = s.owned.filter(x => x !== id)
+    s.trash = [{ id, title, trashedAt: this.now() }, ...s.trash.filter(t => t.id !== id)]
+    this.write()
+    this.emit()
+  }
+
+  private async restoreBoard(id: string) {
+    const s = this.signedIn()
+    await this.request('POST', `/me/boards/${encodeURIComponent(id)}/restore`)
+    if (this.saved !== s) return
+    const was = s.trash.find(t => t.id === id)
+    s.trash = s.trash.filter(t => t.id !== id)
+    s.owned = [...s.owned.filter(x => x !== id), id]
+    if (!s.boards.some(b => b.id === id)) this.rememberBoard({ id, title: was?.title ?? '', openedAt: this.now() })
+    this.write()
+    this.emit()
+  }
+
+  private async deleteForever(id: string) {
+    const s = this.signedIn()
+    await this.request('DELETE', `/me/trash/${encodeURIComponent(id)}`)
+    if (this.saved !== s) return
+    s.trash = s.trash.filter(t => t.id !== id)
+    s.owned = s.owned.filter(x => x !== id)
+    this.forgetBoard(id) // off the list too, on every device
+  }
+
+  private signedIn(): Saved {
+    if (!this.saved) throw new ApiError(401)
+    return this.saved
   }
 
   private rememberBoard(board: SavedBoard) {
@@ -230,6 +313,8 @@ export class Account {
       prefs: null,
       pending: { boards: device, forget: [], prefs: false },
       loaded: false,
+      owned: [],
+      trash: [],
     }
     this.failures = 0
     this.failing = false
@@ -249,7 +334,7 @@ export class Account {
     this.cognito.revoke(s.tokens.refreshToken).catch(() => {})
   }
 
-  /** Deletes the account and all it keeps. The boards themselves stay. Throws ApiError. */
+  /** Deletes the account, all it keeps, and every board it made. Throws ApiError. */
   async deleteAccount() {
     if (!this.saved) return
     await this.request('DELETE', '/me')
@@ -276,6 +361,8 @@ export class Account {
     if (this.saved !== s) return
     const p = s.pending
     s.boards = mergeBoards(data.boards, p.boards).filter(b => !p.forget.includes(b.id))
+    s.owned = Array.isArray(data.owned) ? data.owned : []
+    s.trash = Array.isArray(data.trash) ? data.trash : []
     if (!p.prefs) {
       if (data.prefs) {
         if (!samePrefs(data.prefs, s.prefs)) {
@@ -305,9 +392,11 @@ export class Account {
   private async flushOnce() {
     clearTimeout(this.timer)
     const s = this.saved
-    if (!s || !hasPending(s)) return
+    if (!s || !(hasPending(s) || this.keys.waiting().length)) return
     const p = s.pending
     try {
+      await this.claim(s)
+      if (this.saved !== s) return
       while (p.boards.length) {
         const batch = p.boards.slice(0, LIMITS.maxBoardsPerRequest)
         await this.send('POST', '/me/boards', { boards: batch })
@@ -334,6 +423,24 @@ export class Account {
       this.failed(err)
     }
     this.emit()
+  }
+
+  /** Claims the boards started on this browser. Claimed or refused, a key is done with. */
+  private async claim(s: Saved) {
+    for (let claims = this.keys.waiting(); claims.length; claims = this.keys.waiting()) {
+      const batch = claims.slice(0, LIMITS.maxBoardsPerRequest)
+      let owned: string[] = []
+      try {
+        owned = ((await this.request('POST', '/me/claims', { claims: batch })) as { owned?: string[] }).owned ?? []
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 400)) throw err
+      }
+      if (this.saved !== s) return
+      this.keys.drop(batch.map(c => c.board))
+      s.owned = [...s.owned.filter(id => !owned.includes(id)), ...owned]
+      this.write()
+      this.emit()
+    }
   }
 
   /** A request whose body the API refused (400) is dropped: sending it again won't help. */
@@ -435,6 +542,8 @@ export class Account {
       if (!raw?.user?.id || typeof raw.tokens?.refreshToken !== 'string' || !Array.isArray(raw.boards)) return null
       return {
         ...raw,
+        owned: Array.isArray(raw.owned) ? raw.owned : [],
+        trash: Array.isArray(raw.trash) ? raw.trash : [],
         pending: {
           boards: Array.isArray(raw.pending?.boards) ? raw.pending.boards : [],
           forget: Array.isArray(raw.pending?.forget) ? raw.pending.forget : [],

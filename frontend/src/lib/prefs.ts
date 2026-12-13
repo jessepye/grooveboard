@@ -5,7 +5,7 @@
 
 import {
   THEMES, TOOLBAR_POSITIONS, TOOLBAR_SETTINGS, isFriendlyName, isPeerColor, randomIdentity,
-  type SavedBoard, type Theme, type ToolbarPosition, type ToolbarSetting, type UserPrefs,
+  type SavedBoard, type Theme, type ToolbarPosition, type ToolbarSetting, type TrashedBoard, type UserPrefs,
 } from '@grooveboard/shared'
 
 export { THEMES, TOOLBAR_POSITIONS, TOOLBAR_SETTINGS }
@@ -13,7 +13,8 @@ export type { Theme, ToolbarPosition, ToolbarSetting }
 
 export type Prefs = UserPrefs
 
-export type RecentBoard = SavedBoard
+/** A board on your list. `owned`: your account made it, so you can delete it. */
+export type RecentBoard = SavedBoard & { owned?: boolean }
 
 const PREFS_KEY = 'grooveboard:prefs'
 const RECENT_KEY = 'grooveboard:recent'
@@ -122,7 +123,21 @@ export interface BoardList {
   subscribe(onChange: () => void): () => void
   /** 'account' when the list is a signed-in account's, the same on every device. */
   where(): 'device' | 'account'
+  /** Boards you made and deleted, the latest first: only an account has a trash. The same
+   * array until it changes. */
+  trash(): TrashedBoard[]
+  /** Moves a board you made (`owned`) to the trash: nobody can open it until you restore
+   * it. These three need the internet, and throw when they can't be done. */
+  deleteBoard(id: string): Promise<void>
+  restoreBoard(id: string): Promise<void>
+  /** Deletes a board in the trash for good. */
+  deleteForever(id: string): Promise<void>
+  /** Asks the account again now (another device may have changed the list or trash). */
+  refresh(): void
 }
+
+const NO_TRASH: TrashedBoard[] = []
+const signInFirst = () => Promise.reject(new Error('Sign in to delete boards.'))
 
 export const deviceBoards: BoardList = {
   list: recentBoards,
@@ -138,4 +153,9 @@ export const deviceBoards: BoardList = {
     }
   },
   where: () => 'device',
+  trash: () => NO_TRASH,
+  deleteBoard: signInFirst,
+  restoreBoard: signInFirst,
+  deleteForever: signInFirst,
+  refresh: () => {},
 }

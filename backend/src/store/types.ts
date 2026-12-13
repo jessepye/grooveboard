@@ -1,6 +1,7 @@
 // Where the realtime service keeps boards and connections. Two implementations pass the
 // same tests (store.contract.ts): MemoryStore for local development, DynamoStore in AWS.
 
+import { createHash } from 'node:crypto'
 import type { BoardMeta, Item, PagedItem } from '@grooveboard/shared'
 
 export interface ConnectionRecord {
@@ -20,7 +21,18 @@ export interface BoardConnection {
   page?: number
 }
 
-export type AddResult = { ok: true } | { ok: false; reason: 'board-full' }
+export type AddResult = { ok: true } | { ok: false; reason: 'board-full' | 'board-deleted' }
+
+/** 'trashed': in its owner's trash, or deleted for good and waiting to be removed. */
+export type BoardState = 'open' | 'trashed'
+
+/** A board an account made, as its owner sees it. */
+export interface OwnedBoard {
+  id: string
+  title: string
+  /** Set while it is in the trash. */
+  trashedAt?: number
+}
 
 export interface Store {
   addConnection(c: { id: string; board: string; ipHash: string; now: number }): Promise<void>
@@ -37,10 +49,14 @@ export interface Store {
   countConnectionsFromIp(ipHash: string, now: number): Promise<number>
 
   getMeta(board: string): Promise<BoardMeta>
-  setMeta(board: string, meta: Partial<BoardMeta>, now: number): Promise<void>
-  /** Keeps a board that exists for another retention period (it was opened). */
-  touchBoard(board: string, now: number): Promise<void>
-  /** Adds items, unless that would take the board past its item or size limit. */
+  /** Saves settings; false (and nothing saved) if the board is in the trash. */
+  setMeta(board: string, meta: Partial<BoardMeta>, now: number): Promise<boolean>
+  /** Someone opens the board. An open board is kept for another retention period; one in
+   * the trash is left alone. A board that doesn't exist yet is started if `keyHash` (the
+   * hash of its creator's key) comes along, so the creator can claim it later. */
+  openBoard(board: string, now: number, keyHash?: string): Promise<BoardState>
+  /** Adds items, unless that would take the board past its item or size limit, or it is
+   * in the trash. */
   addItems(board: string, page: number, items: Item[], now: number): Promise<AddResult>
   /** Replaces an item if it still exists and the new version is newer. */
   updateItem(board: string, page: number, item: Item, now: number): Promise<boolean>
@@ -51,7 +67,27 @@ export interface Store {
   loadItems(board: string): Promise<PagedItem[]>
   /** Removes everything stored for a board (retention cleanup). */
   deleteBoard(board: string): Promise<void>
+
+  // Ownership (the accounts API). `owner` is the account's id.
+  /** Makes `owner` the board's owner if `keyHash` is the hash of its creator's key, or
+   * the board doesn't exist yet (then it starts it). False if someone else made it or
+   * owns it, or it is in the trash. */
+  claimBoard(board: string, keyHash: string, owner: string, now: number): Promise<boolean>
+  /** The boards an account owns, in the trash or not. */
+  ownedBoards(owner: string): Promise<OwnedBoard[]>
+  /** Moves a board its owner made to the trash: nobody can open it, and it is deleted
+   * LIMITS.trashDays later. False if it isn't theirs or is in the trash already. */
+  trashBoard(board: string, owner: string, now: number): Promise<boolean>
+  /** Takes a board out of its owner's trash. False if it isn't theirs or isn't there. */
+  restoreBoard(board: string, owner: string, now: number): Promise<boolean>
+  /** Deletes a board its owner made, for good: it stops being anyone's, can't be opened
+   * or restored, and is removed (in DynamoDB, by TTL and the cleanup function). Returns
+   * what it was, or null if it isn't theirs. */
+  destroyBoard(board: string, owner: string, now: number): Promise<BoardState | null>
 }
+
+/** What the service keeps of a creator key (shared/src/ids.ts): never the key itself. */
+export const hashCreatorKey = (key: string): string => createHash('sha256').update(key).digest('base64url')
 
 export const CONNECTION_TTL_MS = (2 * 60 + 15) * 60_000 // API Gateway ends connections at 2 hours
 export const DAY_MS = 24 * 3600_000

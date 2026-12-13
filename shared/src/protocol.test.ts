@@ -50,6 +50,13 @@ describe('parseClientMessage', () => {
     expect(r).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A' } })
   })
 
+  it('accepts the creator key of a board this browser started in hello, and nothing else there', () => {
+    const key = 'A'.repeat(21) + '-_' + 'b'.repeat(20)
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', key })).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A', key } })
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', key: 'my-board' }).ok).toBe(false)
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', key: 7 }).ok).toBe(false)
+  })
+
   it('accepts the page someone is looking at in hello, and a page message when it changes', () => {
     expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: 3 })).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: 3 } })
     expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: LIMITS.maxPages }).ok).toBe(false)

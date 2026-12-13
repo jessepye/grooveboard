@@ -4,7 +4,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest'
 import { LIMITS, type Item, type Sticky, type Stroke } from '@grooveboard/shared'
-import type { Store } from './types'
+import { hashCreatorKey, type Store } from './types'
 
 const NOW = 1_800_000_000_000
 const HOUR = 3600_000
@@ -172,5 +172,87 @@ export function storeContract(name: string, makeStore: () => Promise<Store> | St
         expect(await store.getMeta(board)).toEqual({ title: '', pages: 1, background: 'blank' })
       })
     })
+
+    describe('owners and the trash', () => {
+      const key = hashCreatorKey('k'.repeat(43))
+      const other = hashCreatorKey('o'.repeat(43))
+      let owner: string
+      beforeEach(() => {
+        owner = `user-${crypto.randomUUID()}`
+      })
+
+      it('opens a board, and starts one only when its creator’s key comes along', async () => {
+        expect(await store.openBoard(board, NOW)).toBe('open')
+        expect(await store.claimBoard(board, key, owner, NOW)).toBe(true) // nothing there yet: it starts it
+        const started = crypto.randomUUID()
+        expect(await store.openBoard(started, NOW, key)).toBe('open')
+        expect(await store.claimBoard(started, other, owner, NOW)).toBe(false) // wrong key
+        expect(await store.claimBoard(started, key, owner, NOW)).toBe(true)
+        expect(await store.claimBoard(started, key, owner, NOW)).toBe(true) // again: still theirs
+        expect(await store.claimBoard(started, key, `user-${crypto.randomUUID()}`, NOW)).toBe(false) // someone else
+      })
+
+      it('never lets a key claim a board someone started without one', async () => {
+        await store.addItems(board, 0, [stroke('aaaaaa')], NOW)
+        expect(await store.openBoard(board, NOW, key)).toBe('open')
+        expect(await store.claimBoard(board, key, owner, NOW)).toBe(false)
+        expect(await store.ownedBoards(owner)).toEqual([])
+      })
+
+      it('lists the boards an account owns, with their titles', async () => {
+        await store.openBoard(board, NOW, key)
+        await store.setMeta(board, { title: 'Volcano' }, NOW)
+        await store.claimBoard(board, key, owner, NOW)
+        const second = crypto.randomUUID()
+        await store.claimBoard(second, other, owner, NOW)
+        const owned = await eventually(() => store.ownedBoards(owner), r => r.length === 2)
+        expect(owned.sort((a, b) => a.title.localeCompare(b.title))).toEqual([{ id: second, title: '' }, { id: board, title: 'Volcano' }])
+      })
+
+      it('moves a board to the trash, where nobody can open or change it, and back', async () => {
+        await store.openBoard(board, NOW, key)
+        await store.claimBoard(board, key, owner, NOW)
+        await store.addItems(board, 0, [stroke('aaaaaa')], NOW)
+        expect(await store.trashBoard(board, `user-${crypto.randomUUID()}`, NOW)).toBe(false) // not theirs
+        expect(await store.trashBoard(board, owner, NOW + HOUR)).toBe(true)
+        expect(await store.trashBoard(board, owner, NOW + HOUR)).toBe(false) // already there
+        expect(await store.openBoard(board, NOW + HOUR)).toBe('trashed')
+        expect(await store.addItems(board, 0, [stroke('bbbbbb')], NOW + HOUR)).toEqual({ ok: false, reason: 'board-deleted' })
+        expect(await store.setMeta(board, { title: 'sneaky' }, NOW + HOUR)).toBe(false)
+        expect(await store.claimBoard(board, key, owner, NOW + HOUR)).toBe(false)
+        expect(await eventually(() => store.ownedBoards(owner), r => r[0]?.trashedAt !== undefined)).toEqual([{ id: board, title: '', trashedAt: NOW + HOUR }])
+
+        expect(await store.restoreBoard(board, owner, NOW + 2 * HOUR)).toBe(true)
+        expect(await store.restoreBoard(board, owner, NOW + 2 * HOUR)).toBe(false) // not in the trash
+        expect(await store.openBoard(board, NOW + 2 * HOUR)).toBe('open')
+        expect(ids(await store.loadItems(board))).toEqual(['aaaaaa'])
+        expect(await store.addItems(board, 0, [stroke('bbbbbb')], NOW + 2 * HOUR)).toEqual({ ok: true })
+      })
+
+      it('deletes a board for good: nobody owns it, and it can’t be opened or restored', async () => {
+        await store.claimBoard(board, key, owner, NOW)
+        expect(await store.destroyBoard(board, `user-${crypto.randomUUID()}`, NOW)).toBeNull()
+        expect(await store.destroyBoard(board, owner, NOW)).toBe('open')
+        expect(await store.openBoard(board, NOW)).toBe('trashed')
+        expect(await store.restoreBoard(board, owner, NOW)).toBe(false)
+        expect(await store.claimBoard(board, key, owner, NOW)).toBe(false)
+        expect(await store.destroyBoard(board, owner, NOW)).toBeNull()
+        expect(await eventually(() => store.ownedBoards(owner), r => r.length === 0)).toEqual([])
+
+        const trashed = crypto.randomUUID()
+        await store.claimBoard(trashed, key, owner, NOW)
+        await store.trashBoard(trashed, owner, NOW)
+        expect(await store.destroyBoard(trashed, owner, NOW)).toBe('trashed')
+      })
+    })
   })
+}
+
+/** DynamoDB's indexes catch up a moment after a write (DynamoDB Local's at once). */
+async function eventually<T>(read: () => Promise<T>, done: (v: T) => boolean): Promise<T> {
+  for (let i = 0; ; i++) {
+    const v = await read()
+    if (done(v) || i >= 20) return v
+    await new Promise(r => setTimeout(r, 100))
+  }
 }

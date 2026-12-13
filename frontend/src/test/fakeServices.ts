@@ -2,9 +2,10 @@
 // code and screens. Behaves like the dev server's stand-ins (backend/src/local/) in the
 // ways the browser can tell: the same calls, answers and error names.
 
-import { mergeBoards, type AccountData, type SavedBoard, type UserPrefs } from '@grooveboard/shared'
+import { mergeBoards, newCreatorKey, type AccountData, type Claim, type SavedBoard, type TrashedBoard, type UserPrefs } from '@grooveboard/shared'
 import { Account } from '../account/account'
 import { createCognito, readClaims } from '../account/cognito'
+import type { CreatorKeys } from '../lib/creatorKeys'
 import type { BoardList, RecentBoard } from '../lib/prefs'
 
 export const COGNITO_URL = 'https://cognito.test/'
@@ -14,12 +15,15 @@ const b64 = (o: object) => btoa(JSON.stringify(o)).replace(/\+/g, '-').replace(/
 const jwt = (claims: object) => `${b64({ alg: 'none' })}.${b64(claims)}.sig`
 
 interface User { sub: string; password: string; confirmed: boolean; code?: string }
+/** A board as the service knows it: who started it (the key), who owns it, the trash. */
+interface Board { key?: string; owner?: string; title: string; trashedAt?: number; gone?: boolean }
 
 export function fakeServices({ now = () => Date.now() }: { now?: () => number } = {}) {
   const users = new Map<string, User>()
   const accounts = new Map<string, { prefs: UserPrefs | null; boards: SavedBoard[] }>()
   const codes = new Map<string, string>()
   const revoked = new Set<string>()
+  const boards = new Map<string, Board>()
   const calls: string[] = []
   let online = true
   let n = 0
@@ -96,7 +100,39 @@ export function fakeServices({ now = () => Date.now() }: { now?: () => number } 
     const sub = String(c.sub)
     const a = accounts.get(sub) ?? { prefs: null, boards: [] }
     accounts.set(sub, a)
-    if (method === 'GET' && path === '/me') return reply(200, { prefs: a.prefs, boards: a.boards } satisfies AccountData)
+    const mine = [...boards.entries()].filter(([, b]) => b.owner === sub)
+    if (method === 'GET' && path === '/me') {
+      return reply(200, {
+        prefs: a.prefs, boards: a.boards,
+        owned: mine.filter(([, b]) => b.trashedAt === undefined).map(([id]) => id),
+        trash: mine.filter(([, b]) => b.trashedAt !== undefined)
+          .map(([id, b]): TrashedBoard => ({ id, title: b.title, trashedAt: b.trashedAt! }))
+          .sort((x, y) => y.trashedAt - x.trashedAt),
+      } satisfies AccountData)
+    }
+    if (method === 'POST' && path === '/me/claims') {
+      const owned = (body as { claims: Claim[] }).claims.filter(({ board, key }) => {
+        const b = boards.get(board)
+        if (b && (b.gone || b.trashedAt !== undefined || b.key !== key || (b.owner && b.owner !== sub))) return false
+        boards.set(board, { title: '', ...b, key, owner: sub })
+        return true
+      }).map(c => c.board)
+      return reply(200, { owned })
+    }
+    const action = /^\/me\/boards\/([^/]+)\/(trash|restore)$/.exec(path)
+    if (method === 'POST' && action) {
+      const b = boards.get(action[1])
+      if (!b || b.owner !== sub || (action[2] === 'trash') !== (b.trashedAt === undefined)) return reply(404)
+      if (action[2] === 'trash') b.trashedAt = now()
+      else delete b.trashedAt
+      return reply(204)
+    }
+    if (method === 'DELETE' && path.startsWith('/me/trash/')) {
+      const b = boards.get(path.slice('/me/trash/'.length))
+      if (!b || b.owner !== sub) return reply(404)
+      Object.assign(b, { gone: true, owner: undefined, trashedAt: b.trashedAt ?? now() })
+      return reply(204)
+    }
     if (method === 'PUT' && path === '/me/prefs') {
       a.prefs = (body as { prefs: UserPrefs }).prefs
       return reply(204)
@@ -110,6 +146,7 @@ export function fakeServices({ now = () => Date.now() }: { now?: () => number } 
       return reply(204)
     }
     if (method === 'DELETE' && path === '/me') {
+      for (const [, b] of mine) Object.assign(b, { gone: true, owner: undefined, trashedAt: b.trashedAt ?? now() })
       accounts.delete(sub)
       for (const [email, u] of users) if (u.sub === sub) users.delete(email)
       return reply(204)
@@ -140,8 +177,13 @@ export function fakeServices({ now = () => Date.now() }: { now?: () => number } 
     return sub
   }
 
+  /** A board started by a browser with this creator key (its first hello). */
+  function startBoard(id: string, key?: string, title = '') {
+    if (!boards.has(id)) boards.set(id, { key, title })
+  }
+
   return {
-    fetch, users, accounts, codes, calls, addUser,
+    fetch, users, accounts, codes, calls, addUser, boards, startBoard,
     get online() { return online },
     set online(v: boolean) { online = v },
     /** What the account with this email keeps. */
@@ -163,12 +205,35 @@ export function memoryBoards(boards: RecentBoard[] = []): BoardList & { boards: 
     clear() { this.boards = []; changed() },
     subscribe(cb) { listeners.add(cb); return () => { listeners.delete(cb) } },
     where: () => 'device',
+    trash: () => NO_TRASH,
+    deleteBoard: () => Promise.reject(new Error('signed out')),
+    restoreBoard: () => Promise.reject(new Error('signed out')),
+    deleteForever: () => Promise.reject(new Error('signed out')),
+    refresh: () => {},
+  }
+}
+const NO_TRASH: TrashedBoard[] = []
+
+/** Creator keys in memory, standing in for this browser's. */
+export function memoryKeys(): CreatorKeys & { made: Map<string, string> } {
+  const made = new Map<string, string>()
+  return {
+    made,
+    make(board) {
+      const key = newCreatorKey()
+      made.set(board, key)
+      return key
+    },
+    get: board => made.get(board),
+    waiting: () => [...made].map(([board, key]) => ({ board, key })),
+    drop(ids) { for (const id of ids) made.delete(id) },
   }
 }
 
 /** An Account on the fake services, with its own storage and device list. */
-export function testAccount(services: FakeServices, device = memoryBoards(), { now = () => Date.now(), storage = memoryStorage() } = {}) {
+export function testAccount(services: FakeServices, device = memoryBoards(), { now = () => Date.now(), storage = memoryStorage(), keys = memoryKeys() } = {}) {
   const account = new Account({
+    keys,
     cognito: createCognito({ url: COGNITO_URL, clientId: 'test', fetch: services.fetch, now }),
     apiUrl: API_URL,
     fetch: services.fetch,
@@ -177,7 +242,7 @@ export function testAccount(services: FakeServices, device = memoryBoards(), { n
     clearDevice: () => device.clear(),
     now,
   })
-  return { account, device, storage }
+  return { account, device, storage, keys }
 }
 
 export function memoryStorage(): Storage {
