@@ -53,6 +53,15 @@ is on) → `state` in chunks (the board). Changes
 that arrive meanwhile are held until the last chunk. Then the browser's unsent changes
 (the outbox, kept while offline) are applied on top and sent.
 
+**Reconnecting replaces the lost connection.** A phone that sleeps or changes network
+can lose its connection without API Gateway hearing; the service keeps it (and sends it
+everyone's messages) until API Gateway gives up on it, so the person who reconnects would
+show up twice meanwhile. So each open page sends a seat in its `hello`: a random id it
+keeps across reconnects. A `hello` with the seat of another connection on the board
+replaces that connection (forgotten, closed, and `leave` sent to the others). Seats are
+kept with the connection and never sent to other browsers, since a seat could push its
+page off the board.
+
 Joining takes a second or two (a Lambda that may be starting cold, then several DynamoDB
 calls one after another), so meanwhile the browser shows its own copy of the board from last time,
 if it has one (`frontend/src/lib/boardCopies.ts`, in IndexedDB: a board can be up to

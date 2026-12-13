@@ -19,6 +19,16 @@ export interface BoardConnection {
   color?: string
   /** The page they are looking at, once they have said. */
   page?: number
+  /** The seat of the open page it belongs to, if it said (protocol.ts). Never sent to browsers. */
+  seat?: string
+}
+
+/** What hello says about a connection. */
+export interface Presence {
+  name: string
+  color: string
+  page?: number
+  seat?: string
 }
 
 export type AddResult = { ok: true } | { ok: false; reason: 'board-full' | 'board-deleted' }
@@ -41,7 +51,7 @@ export interface Store {
   /** Looks a connection up and counts one message against its rate window.
    * Null when the connection is unknown. */
   useConnection(id: string, now: number): Promise<{ conn: ConnectionRecord; allowed: boolean } | null>
-  setPresence(id: string, board: string, who: { name: string; color: string; page?: number }, now: number): Promise<void>
+  setPresence(id: string, board: string, who: Presence, now: number): Promise<void>
   /** The page a connection is looking at. Does nothing for a connection that is gone. */
   setPage(id: string, board: string, page: number): Promise<void>
   /** Open connections on a board (read consistently: someone who just joined is included). */

@@ -4,7 +4,7 @@
 import { DEFAULT_META, LIMITS, type BoardMeta, type Item, type PagedItem } from '@grooveboard/shared'
 import {
   CONNECTION_TTL_MS, DAY_MS, itemBytes,
-  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Store,
+  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Presence, type Store,
 } from './types'
 
 interface Conn extends ConnectionRecord {
@@ -14,6 +14,7 @@ interface Conn extends ConnectionRecord {
   name?: string
   color?: string
   page?: number
+  seat?: string
 }
 
 interface Board {
@@ -65,7 +66,7 @@ export class MemoryStore implements Store {
     return { conn: record(c), allowed: true }
   }
 
-  async setPresence(id: string, _board: string, who: { name: string; color: string; page?: number }) {
+  async setPresence(id: string, _board: string, who: Presence) {
     const c = this.conns.get(id)
     if (c) Object.assign(c, who)
   }
@@ -78,7 +79,9 @@ export class MemoryStore implements Store {
   async listConnections(board: string, now: number): Promise<BoardConnection[]> {
     return [...this.conns.values()]
       .filter(c => c.board === board && c.expiresAt > now)
-      .map(c => (c.name ? { id: c.id, name: c.name, color: c.color, ...(c.page === undefined ? {} : { page: c.page }) } : { id: c.id }))
+      .map(c => (c.name
+        ? { id: c.id, name: c.name, color: c.color, ...(c.page === undefined ? {} : { page: c.page }), ...(c.seat === undefined ? {} : { seat: c.seat }) }
+        : { id: c.id }))
   }
 
   async countConnectionsFromIp(ipHash: string, now: number) {

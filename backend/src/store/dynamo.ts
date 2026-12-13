@@ -40,7 +40,7 @@ import {
 import { DEFAULT_META, LIMITS, type BoardMeta, type Item, type PagedItem } from '@grooveboard/shared'
 import {
   CONNECTION_TTL_MS, DAY_MS, itemBytes,
-  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Store,
+  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Presence, type Store,
 } from './types'
 import type { BoardLimits } from './memory'
 
@@ -130,14 +130,14 @@ export class DynamoStore implements Store {
     }
   }
 
-  async setPresence(id: string, board: string, who: { name: string; color: string; page?: number }) {
-    const page = who.page === undefined ? {} : { ':p': who.page }
+  async setPresence(id: string, board: string, who: Presence) {
+    const entries = Object.entries(who).filter(([, v]) => v !== undefined)
     await this.db.send(new UpdateCommand({
       TableName: this.table, Key: { pk: B(board), sk: C(id) },
-      UpdateExpression: who.page === undefined ? 'SET #n = :n, color = :c' : 'SET #n = :n, color = :c, #p = :p',
+      UpdateExpression: `SET ${entries.map((_, i) => `#k${i} = :v${i}`).join(', ')}`,
       ConditionExpression: 'attribute_exists(pk)',
-      ExpressionAttributeNames: { '#n': 'name', ...(who.page === undefined ? {} : { '#p': 'page' }) },
-      ExpressionAttributeValues: { ':n': who.name, ':c': who.color, ...page },
+      ExpressionAttributeNames: Object.fromEntries(entries.map(([k], i) => [`#k${i}`, k])),
+      ExpressionAttributeValues: Object.fromEntries(entries.map(([, v], i) => [`:v${i}`, v])),
     })).catch(err => {
       if (!isConditionFailure(err)) throw err
     })
@@ -162,7 +162,11 @@ export class DynamoStore implements Store {
       .map(r => {
         const id = String(r.sk).slice(2)
         if (!r.name) return { id }
-        return typeof r.page === 'number' ? { id, name: r.name, color: r.color, page: r.page } : { id, name: r.name, color: r.color }
+        return {
+          id, name: r.name, color: r.color,
+          ...(typeof r.page === 'number' ? { page: r.page } : {}),
+          ...(typeof r.seat === 'string' ? { seat: r.seat } : {}),
+        }
       })
   }
 

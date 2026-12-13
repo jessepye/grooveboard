@@ -4,6 +4,8 @@
 //
 // Joining: open the WebSocket → hello → welcome (who's here) → state, in chunks (the
 // board). Changes that arrive before the last chunk are held and applied after it.
+// Every hello carries this session's seat, the same across reconnects, so the service
+// replaces a connection that was lost without it hearing, rather than showing you twice.
 //
 // Joining takes a second or two, so meanwhile the board shows this device's copy from
 // last time (lib/boardCopies.ts), if it has one: most boards haven't changed since. The
@@ -24,7 +26,7 @@
 // Undo is per person: it undoes your changes, never other people's (History).
 
 import {
-  applyOp, createClock, emptyBoard, findItem, pageItems, LIMITS,
+  applyOp, createClock, emptyBoard, findItem, newSeat, pageItems, LIMITS,
   type BoardMeta, type BoardOp, type BoardState, type ClientMessage, type Clock,
   type Item, type LiveInk, type Peer, type ServerMessage,
 } from '@grooveboard/shared'
@@ -118,6 +120,7 @@ type Edit = { group?: string }
 
 export class BoardSession {
   readonly clock: Clock = createClock()
+  private readonly seat = newSeat()
   private snap: SessionSnapshot
   private listeners = new Set<() => void>()
   private history = new History<Change>()
@@ -218,7 +221,7 @@ export class BoardSession {
     ws.onopen = () => {
       this.attempts = 0
       const key = this.opts.creatorKey
-      this.sendNow({ type: 'hello', ...this.opts.identity, page: this.page, ...(key ? { key } : {}) })
+      this.sendNow({ type: 'hello', ...this.opts.identity, page: this.page, ...(key ? { key } : {}), seat: this.seat })
     }
     ws.onmessage = e => {
       try {

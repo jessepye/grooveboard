@@ -2,7 +2,7 @@
 // over one WebSocket per board. API Gateway passes every message to the realtime function.
 //
 // Browser → service                       Service → browser
-//   hello  {name, color, page?, key?}        welcome {you, peers, meta}   reply to hello
+//   hello  {name, color, page?, key?, seat?} welcome {you, peers, meta}   reply to hello
 //   add    {page, items}                     state   {items, done}        the board, in chunks
 //   update {page, items}                     add / update / del / meta    someone's change
 //   del    {page, ids}                       join {peer} / leave {id}     who's here
@@ -25,12 +25,17 @@
 // with error `board-deleted` and closes the connection, and so does a board that is
 // moved to the trash while people are on it.
 //
+// `seat` in hello is the open page's seat (ids.ts), the same across its reconnects. A
+// hello with the seat of another connection on the board replaces that connection: it
+// was lost without the service hearing (a phone asleep, a change of network), and would
+// otherwise linger as a second you until API Gateway notices. Seats are never sent out.
+//
 // Every message from a browser goes through parseClientMessage before anything acts on
 // it: unknown types and fields are dropped, sizes and ranges are checked.
 
 import { LIMITS } from './limits'
 import { isFriendlyName, isPeerColor } from './names'
-import { isCreatorKey, isItemId } from './ids'
+import { isCreatorKey, isItemId, isSeat } from './ids'
 import {
   BACKGROUNDS, INK_TOOLS, PAGE_HEIGHT, PAGE_WIDTH, SHAPE_KINDS, STAMP_KINDS,
   type BoardMeta, type Item, type LiveInk, type PagedItem, type Peer, type Shape,
@@ -40,7 +45,7 @@ import {
 export const MAX_MESSAGE_BYTES = 128 * 1024
 
 export type ClientMessage =
-  | { type: 'hello'; name: string; color: string; page?: number; key?: string }
+  | { type: 'hello'; name: string; color: string; page?: number; key?: string; seat?: string }
   | { type: 'add'; page: number; items: Item[] }
   | { type: 'update'; page: number; items: Item[] }
   | { type: 'del'; page: number; ids: string[] }
@@ -255,10 +260,12 @@ function toMessage(o: Obj, now: number): ClientMessage {
       if (!isFriendlyName(o.name)) fail('name must come from the name lists')
       if (!isPeerColor(o.color)) fail('color must come from the peer colors')
       if (o.key !== undefined && !isCreatorKey(o.key)) fail('key must be a creator key')
+      if (o.seat !== undefined && !isSeat(o.seat)) fail('seat must be a seat')
       return {
         type: 'hello', name: o.name as string, color: o.color as string,
         ...(o.page === undefined ? {} : { page: page(o.page) }),
         ...(o.key === undefined ? {} : { key: o.key as string }),
+        ...(o.seat === undefined ? {} : { seat: o.seat as string }),
       }
     case 'add':
       return { type: 'add', page: page(o.page), items: list(o.items, 'items', LIMITS.maxItemsPerMessage, i => parseItem(i, now)) }

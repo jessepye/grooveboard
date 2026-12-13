@@ -57,6 +57,14 @@ describe('parseClientMessage', () => {
     expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', key: 7 }).ok).toBe(false)
   })
 
+  it('accepts the seat of the open page in hello, and nothing else there', () => {
+    const seat = 'AbCdEfGhIjKlMnOpQrSt-_'
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat })).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat } })
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat: 'my seat' }).ok).toBe(false)
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat: 'a'.repeat(23) }).ok).toBe(false)
+    expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat: 7 }).ok).toBe(false)
+  })
+
   it('accepts the page someone is looking at in hello, and a page message when it changes', () => {
     expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: 3 })).toEqual({ ok: true, msg: { type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: 3 } })
     expect(parse({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', page: LIMITS.maxPages }).ok).toBe(false)

@@ -3,6 +3,10 @@
 // API Gateway's WebSocket API, with DynamoDB) and locally (a plain WebSocket server,
 // in memory). See docs/architecture.md for the whole picture.
 //
+// A page that reconnects says so with its seat (protocol.ts), and replaces its old
+// connection at once: one lost without a disconnect reaching the service (a phone asleep,
+// a change of network) would otherwise stay on the board as a second you.
+//
 // A board in its owner's trash can't be opened: hello is answered with `board-deleted`
 // and the connection closed. Moving a board to the trash closes everyone's connection to
 // it the same way (endBoard, called by the accounts API).
@@ -77,16 +81,29 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
       log({ event: 'refused', reason: 'board-deleted', board, conn: id })
       return shut(id)
     }
-    const present = await store.listConnections(board, now())
+    let present = await store.listConnections(board, now())
+    const lost = msg.seat ? present.filter(c => c.id !== id && c.seat === msg.seat) : []
+    if (lost.length) {
+      for (const c of lost) {
+        // Forgotten first, so the disconnect that closing it may bring announces nothing.
+        await store.removeConnection(c.id)
+        await sender.close(c.id)
+      }
+      present = present.filter(c => !lost.includes(c))
+      await broadcast(board, lost.map(c => ({ type: 'leave', id: c.id }) as const), id)
+      log({ event: 'replaced', board, conn: id, lost: lost.length })
+    }
     if (present.length > LIMITS.maxPeersPerBoard) {
       await error(id, 'room-full', `This board already has ${LIMITS.maxPeersPerBoard} people on it.`)
       await sender.close(id)
       return
     }
     const where = msg.page === undefined ? {} : { page: msg.page }
-    await store.setPresence(id, board, { name: msg.name, color: msg.color, ...where }, now())
+    await store.setPresence(id, board, { name: msg.name, color: msg.color, ...where, ...(msg.seat ? { seat: msg.seat } : {}) }, now())
     const [meta, items] = await Promise.all([store.getMeta(board), store.loadItems(board)])
-    const peers = present.filter((c): c is Peer => c.id !== id && !!c.name && !!c.color)
+    // Field by field: a connection's seat stays here.
+    const peers = present.flatMap((c): Peer[] =>
+      c.id !== id && c.name && c.color ? [{ id: c.id, name: c.name, color: c.color, ...(c.page === undefined ? {} : { page: c.page }) }] : [])
     await send(id, { type: 'welcome', you: id, peers, meta })
     const chunks = chunkItems(items, CHUNK_BYTES)
     for (let i = 0; i < chunks.length; i++) {

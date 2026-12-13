@@ -48,4 +48,18 @@ export function newCreatorKey(): string {
 }
 
 export const isCreatorKey = (s: unknown): s is string => typeof s === 'string' && CREATOR_KEY.test(s)
+
+// A seat is one open page's place on a board: 16 random bytes, base64url, made when the page
+// opens the board and kept while it stays open, across reconnects. The service never passes
+// it on to anyone (a seat could push its page off the board), and forgets it with the connection.
+const SEAT = /^[A-Za-z0-9_-]{22}$/
+
+export function newSeat(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export const isSeat = (s: unknown): s is string => typeof s === 'string' && SEAT.test(s)
 export const isItemId = (s: unknown): s is string => typeof s === 'string' && ITEM_ID.test(s)

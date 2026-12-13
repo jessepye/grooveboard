@@ -197,7 +197,9 @@ button:disabled { cursor: default; }
 .gb-cursor-name { display: block; margin: -4px 0 0 12px; padding: 2px 8px; border-radius: 4px; color: white; font-size: 11px; font-weight: 700; white-space: nowrap; width: max-content; }
 
 /* ── Top bar ── */
-.gb-topbar { position: absolute; top: calc(12px + var(--gb-safe-top)); left: calc(12px + var(--gb-safe-left)); right: calc(12px + var(--gb-safe-right)); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; z-index: 40; pointer-events: none; }
+/* Above the toolbar (50): on a phone the toolbar along the top sits just under the bar, and
+   the bar's menu (who's here) opens over it. Tapping either closes the other's menu. */
+.gb-topbar { position: absolute; top: calc(12px + var(--gb-safe-top)); left: calc(12px + var(--gb-safe-left)); right: calc(12px + var(--gb-safe-right)); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; z-index: 55; pointer-events: none; }
 .gb-topbar > * { pointer-events: auto; }
 .gb-topbar-group { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .gb-title-box { padding: 0 12px; height: 36px; display: flex; align-items: center; gap: 10px; min-width: 0; }
@@ -591,6 +593,10 @@ button:disabled { cursor: default; }
   .gb-title { max-width: none; }
   .gb-title-input { max-width: none; width: auto; flex: 1; min-width: 0; }
   .gb-title-box .gb-chip { margin-left: auto; }
+  /* Who's here opens under the whole bar, at its right edge: hung from the faces, in the
+     middle of the second row, it would run off the left of the narrowest phones. */
+  .gb-topbar .gb-people { position: static; }
+  .gb-people-list { top: calc(100% + 8px); max-width: 100%; }
   .gb-toolbar.top, .gb-follow-banner { top: calc(104px + var(--gb-safe-top)); }
   .gb-toasts { top: calc(108px + var(--gb-safe-top)); }
   /* A tool column sits in the middle of the room between the top bar and the page controls. */
