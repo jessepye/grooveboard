@@ -17,9 +17,10 @@ export function useToolbarSide(wrapRef: RefObject<HTMLDivElement | null>, settin
     const decide = () => {
       const r = wrap.getBoundingClientRect()
       const dock = board.querySelector<HTMLElement>('.gb-toolbar')
-      if (!r.width || !r.height || !dock) return
-      // Its scroll size: a dock too long for a narrow screen scrolls, and its box is cut short.
-      const length = Math.max(dock.scrollWidth, dock.scrollHeight)
+      const tools = dock?.querySelector('.gb-toolbar-tools')
+      if (!r.width || !r.height || !dock || !tools) return
+      // The tools' scroll size: on a narrow screen they scroll, and the dock's box is cut short.
+      const length = Math.max(tools.scrollWidth, tools.scrollHeight)
       const thickness = Math.min(dock.offsetWidth, dock.offsetHeight)
       if (!length || !thickness) return
       const topbar = board.querySelector('.gb-topbar')?.getBoundingClientRect()

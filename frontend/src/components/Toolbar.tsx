@@ -73,56 +73,60 @@ export function Toolbar({ settings, onChange, position, onClearPage }: ToolbarPr
 
   return (
     <div className={`gb-toolbar ${position}`} ref={ref} role="toolbar" aria-label="Tools" aria-orientation={position === 'left' || position === 'right' ? 'vertical' : 'horizontal'}>
-      {TOOLS.map(t => {
-        const active = t.id === tool
-        return (
-          <div className="gb-tool-wrap" key={t.id}>
-            <button
-              className="gb-tool"
-              aria-pressed={active}
-              aria-label={t.label}
-              title={`${t.label} (${t.key})`}
-              aria-haspopup={hasPopover(t.id) ? 'true' : undefined}
-              aria-expanded={hasPopover(t.id) ? open === t.id : undefined}
-              onClick={() => pick(t.id)}
-            >
-              <Icon name={t.id} size={22} />
-              {isColorTool(t.id) && <span className="gb-tool-color" style={{ background: settings.colors[t.id] }} />}
-              {t.id === 'sticky' && <span className="gb-tool-color" style={{ background: settings.stickyColor }} />}
-              {t.id === 'eraser' && active && (
-                <span className="gb-tool-mode" style={{ background: settings.eraserMode === 'stroke' ? 'var(--gb-tomato)' : 'var(--gb-mango)' }} />
+      {/* The tools, in a strip of their own: on a narrow screen the strip scrolls and the dock
+          around it doesn't, so the menus can open outside it without being cut off. */}
+      <div className="gb-toolbar-tools">
+        {TOOLS.map(t => {
+          const active = t.id === tool
+          return (
+            <div className="gb-tool-wrap" key={t.id}>
+              <button
+                className="gb-tool"
+                aria-pressed={active}
+                aria-label={t.label}
+                title={`${t.label} (${t.key})`}
+                aria-haspopup={hasPopover(t.id) ? 'true' : undefined}
+                aria-expanded={hasPopover(t.id) ? open === t.id : undefined}
+                onClick={() => pick(t.id)}
+              >
+                <Icon name={t.id} size={22} />
+                {isColorTool(t.id) && <span className="gb-tool-color" style={{ background: settings.colors[t.id] }} />}
+                {t.id === 'sticky' && <span className="gb-tool-color" style={{ background: settings.stickyColor }} />}
+                {t.id === 'eraser' && active && (
+                  <span className="gb-tool-mode" style={{ background: settings.eraserMode === 'stroke' ? 'var(--gb-tomato)' : 'var(--gb-mango)' }} />
+                )}
+              </button>
+              {open === t.id && active && isColorTool(t.id) && (
+                <ColorPopover tool={t.id} settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
               )}
-            </button>
-            {open === t.id && active && isColorTool(t.id) && (
-              <ColorPopover tool={t.id} settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
-            )}
-            {open === 'sticky' && t.id === 'sticky' && active && (
-              <StickyPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
-            )}
-            {open === 'eraser' && t.id === 'eraser' && active && (
-              <EraserPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
-            )}
-          </div>
-        )
-      })}
+              {open === 'sticky' && t.id === 'sticky' && active && (
+                <StickyPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
+              )}
+              {open === 'eraser' && t.id === 'eraser' && active && (
+                <EraserPopover settings={settings} onChange={onChange} onDone={() => setOpen(null)} />
+              )}
+            </div>
+          )
+        })}
 
-      <div className="gb-toolbar-sep" />
+        <div className="gb-toolbar-sep" />
 
-      <div className="gb-tool-wrap">
-        <button
-          className={`gb-tool${confirmClear ? ' confirm' : ''}`}
-          aria-label={confirmClear ? 'Tap again to clear the page' : 'Clear page'}
-          title={confirmClear ? 'Tap again to clear' : 'Clear page'}
-          onClick={() => {
-            if (confirmClear) {
-              onClearPage()
-              setConfirmClear(false)
-            } else setConfirmClear(true)
-          }}
-        >
-          <Icon name="trash" size={20} />
-        </button>
-        {confirmClear && <span className="gb-tool-tip">Tap again to clear</span>}
+        <div className="gb-tool-wrap">
+          <button
+            className={`gb-tool${confirmClear ? ' confirm' : ''}`}
+            aria-label={confirmClear ? 'Tap again to clear the page' : 'Clear page'}
+            title={confirmClear ? 'Tap again to clear' : 'Clear page'}
+            onClick={() => {
+              if (confirmClear) {
+                onClearPage()
+                setConfirmClear(false)
+              } else setConfirmClear(true)
+            }}
+          >
+            <Icon name="trash" size={20} />
+          </button>
+          {confirmClear && <span className="gb-tool-tip">Tap again to clear</span>}
+        </div>
       </div>
     </div>
   )

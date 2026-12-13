@@ -241,7 +241,8 @@ describe('Whiteboard', () => {
 
   it('puts the toolbar where the page gets the most room, and moves it when the screen turns', async () => {
     // jsdom lays nothing out: give the board a screen, and the bars and toolbar their
-    // sizes as Chromium draws them (the toolbar 483×58, either way round).
+    // sizes as Chromium draws them (the toolbar 483×58, either way round: the dock's box,
+    // and the scroll size of its strip of tools, which scrolls on a narrow screen).
     let screenSize = { width: 768, height: 1024 } // an iPad, upright
     const rect = (left: number, top: number, right: number, bottom: number) =>
       ({ left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON() {} }) as DOMRect
@@ -253,12 +254,13 @@ describe('Whiteboard', () => {
       if (this.classList.contains('gb-pagenav') || this.classList.contains('gb-zoom')) return rect(12, height - 60, 200, height - 20)
       return layOut.call(this)
     })
-    const toolbarSize = (el: Element, across: boolean) =>
-      !el.classList.contains('gb-toolbar') ? 0 : el.classList.contains('left') === across ? 58 : 483
+    const toolbarSize = (dock: Element | null, across: boolean) =>
+      !dock?.classList.contains('gb-toolbar') ? 0 : dock.classList.contains('left') === across ? 58 : 483
+    const stripSize = (el: Element, across: boolean) => el.classList.contains('gb-toolbar-tools') ? toolbarSize(el.parentElement, across) : 0
     vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return toolbarSize(this, true) })
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return toolbarSize(this, false) })
-    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return toolbarSize(this, true) })
-    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return toolbarSize(this, false) })
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return stripSize(this, true) })
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return stripSize(this, false) })
     const turn = (width: number, height: number) => {
       screenSize = { width, height }
       act(() => void window.dispatchEvent(new Event('resize')))

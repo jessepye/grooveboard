@@ -247,10 +247,12 @@ button:disabled { cursor: default; }
 /* ── Toolbar ── */
 .gb-toolbar {
   position: absolute; z-index: 50; background: var(--gb-paper); border: var(--gb-stroke); border-radius: 28px;
-  box-shadow: var(--gb-shadow-md); padding: 6px; display: flex; gap: 2px; align-items: center;
+  box-shadow: var(--gb-shadow-md);
 }
-.gb-toolbar.left { left: calc(16px + var(--gb-safe-left)); top: 50%; transform: translateY(-50%); flex-direction: column; }
-.gb-toolbar.right { right: calc(16px + var(--gb-safe-right)); top: 50%; transform: translateY(-50%); flex-direction: column; }
+.gb-toolbar-tools { display: flex; gap: 2px; align-items: center; padding: 6px; border-radius: inherit; }
+.gb-toolbar.left { left: calc(16px + var(--gb-safe-left)); top: 50%; transform: translateY(-50%); }
+.gb-toolbar.right { right: calc(16px + var(--gb-safe-right)); top: 50%; transform: translateY(-50%); }
+.gb-toolbar.left .gb-toolbar-tools, .gb-toolbar.right .gb-toolbar-tools { flex-direction: column; }
 .gb-toolbar.bottom { bottom: calc(64px + var(--gb-safe-bottom)); left: 50%; transform: translateX(-50%); }
 .gb-toolbar.top { top: calc(60px + var(--gb-safe-top)); left: 50%; transform: translateX(-50%); }
 .gb-tool-wrap { position: relative; }
@@ -568,10 +570,15 @@ button:disabled { cursor: default; }
   .gb-zoom input[type="range"] { width: 90px; }
   .gb-zoom svg { display: none; }
 }
-/* Narrower than the whole toolbar (about 483px), it scrolls sideways along the bottom.
-   Scrolling cuts off its menus, so it scrolls only when it has to. */
+/* Narrower than the whole toolbar (about 483px), its tools scroll sideways along the top or
+   bottom, inside the dock. What sits outside a scroller is cut off, so then the menus hang
+   from the dock, centered, rather than from their tool inside the scroller. */
 @media (max-width: 499px) {
-  .gb-toolbar.bottom { max-width: calc(100vw - 16px); overflow-x: auto; }
+  .gb-toolbar.top, .gb-toolbar.bottom { max-width: calc(100vw - 16px); }
+  .gb-toolbar.top .gb-toolbar-tools, .gb-toolbar.bottom .gb-toolbar-tools { overflow-x: auto; }
+  .gb-toolbar.top .gb-tool-wrap, .gb-toolbar.bottom .gb-tool-wrap { position: static; }
+  .gb-toolbar.top .gb-popover, .gb-toolbar.top .gb-tool-tip { top: calc(100% + 6px); }
+  .gb-toolbar.bottom .gb-popover, .gb-toolbar.bottom .gb-tool-tip { bottom: calc(100% + 6px); }
 }
 /* A phone can't fit the whole top bar in one row: home, boards and the title take the
    first, the tools the second. What sits under the bar moves down with it. */
