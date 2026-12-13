@@ -3,6 +3,10 @@
 // API Gateway's WebSocket API, with DynamoDB) and locally (a plain WebSocket server,
 // in memory). See docs/architecture.md for the whole picture.
 //
+// A board in its owner's trash can't be opened: hello is answered with `board-deleted`
+// and the connection closed. Moving a board to the trash closes everyone's connection to
+// it the same way (endBoard, called by the accounts API).
+//
 // Every browser message is validated (parseClientMessage) and counted against the
 // connection's rate limit before anything else. Board changes are stored first and then
 // passed on to everyone else on the board, so someone who joins mid-change either finds
@@ -13,7 +17,7 @@ import {
   LIMITS, isBoardId, parseClientMessage,
   type ClientMessage, type ErrorCode, type PagedItem, type Peer, type ServerMessage,
 } from '@grooveboard/shared'
-import type { ConnectionRecord, Store } from '../store/types'
+import { hashCreatorKey, type ConnectionRecord, type Store } from '../store/types'
 import type { Sender } from './sender'
 
 export interface RealtimeConfig {
@@ -69,6 +73,10 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
 
   async function hello(conn: ConnectionRecord, msg: Extract<ClientMessage, { type: 'hello' }>) {
     const { id, board } = conn
+    if ((await store.openBoard(board, now(), msg.key && hashCreatorKey(msg.key))) === 'trashed') {
+      log({ event: 'refused', reason: 'board-deleted', board, conn: id })
+      return shut(id)
+    }
     const present = await store.listConnections(board, now())
     if (present.length > LIMITS.maxPeersPerBoard) {
       await error(id, 'room-full', `This board already has ${LIMITS.maxPeersPerBoard} people on it.`)
@@ -77,7 +85,6 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
     }
     const where = msg.page === undefined ? {} : { page: msg.page }
     await store.setPresence(id, board, { name: msg.name, color: msg.color, ...where }, now())
-    await store.touchBoard(board, now())
     const [meta, items] = await Promise.all([store.getMeta(board), store.loadItems(board)])
     const peers = present.filter((c): c is Peer => c.id !== id && !!c.name && !!c.color)
     await send(id, { type: 'welcome', you: id, peers, meta })
@@ -89,6 +96,9 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
     log({ event: 'hello', board, conn: id, items: items.length, peers: peers.length })
   }
 
+  /** Tells a connection its board was deleted, and ends it. */
+  const shut = (id: string) => closeWithDeleted(store, sender, id)
+
   async function handle(conn: ConnectionRecord, msg: ClientMessage) {
     const { id, board } = conn
     switch (msg.type) {
@@ -96,6 +106,7 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
         return hello(conn, msg)
       case 'add': {
         const result = await store.addItems(board, msg.page, msg.items, now())
+        if (!result.ok && result.reason === 'board-deleted') return shut(id)
         if (!result.ok) {
           return error(id, 'board-full', 'This board is full. Clear a page or start a new board.', {
             page: msg.page, ids: msg.items.map(i => i.id),
@@ -121,7 +132,7 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
         return
       }
       case 'meta':
-        await store.setMeta(board, msg.meta, now())
+        if (!(await store.setMeta(board, msg.meta, now()))) return shut(id)
         return broadcast(board, [msg], id)
       case 'cursor':
         return broadcast(board, [msg.page === null ? { type: 'cursor', from: id, page: null } : { type: 'cursor', from: id, page: msg.page, x: msg.x, y: msg.y }], id)
@@ -172,6 +183,21 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
       await handle(use.conn, parsed.msg)
     },
   }
+}
+
+const DELETED: ServerMessage = { type: 'error', code: 'board-deleted', message: 'This board was deleted.' }
+
+async function closeWithDeleted(store: Pick<Store, 'removeConnection'>, sender: Sender, id: string) {
+  await sender.send(id, DELETED)
+  await sender.close(id)
+  await store.removeConnection(id)
+}
+
+/** Ends everyone's connection to a board that was just moved to the trash or deleted,
+ * telling each browser why. The accounts API calls this. */
+export async function endBoard({ store, sender, now = Date.now }: Pick<RealtimeDeps, 'store' | 'sender' | 'now'>, board: string) {
+  const conns = await store.listConnections(board, now())
+  await Promise.all(conns.map(c => closeWithDeleted(store, sender, c.id)))
 }
 
 /** Splits items into groups whose JSON stays under maxBytes. Always at least one group. */

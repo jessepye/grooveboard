@@ -70,3 +70,109 @@ describe('local realtime server', () => {
     await expect(client(`ws://127.0.0.1:${server.port}/?board=nope`).opened).rejects.toThrow('HTTP 400')
   })
 })
+
+describe('local accounts (the stand-in for Cognito and the accounts API)', () => {
+  let server: LocalServer
+  afterEach(async () => server?.close())
+
+  const cognito = (base: string) => async (target: string, body: object) => {
+    const res = await fetch(`${base}/cognito/`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-amz-json-1.1', 'x-amz-target': `AWSCognitoIdentityProviderService.${target}` },
+      body: JSON.stringify(body),
+    })
+    return { status: res.status, body: await res.json() as Record<string, unknown> }
+  }
+
+  it('signs up, confirms with the code it "sent", signs in, and keeps the account’s boards', async () => {
+    server = await startLocalServer({ port: 0 })
+    const base = `http://127.0.0.1:${server.port}`
+    const call = cognito(base)
+    const email = 'kid@example.com'
+
+    expect((await call('SignUp', { ClientId: 'local', Username: email, Password: 'short' })).body.__type).toBe('InvalidPasswordException')
+    expect((await call('SignUp', { ClientId: 'local', Username: email, Password: 'long enough' })).status).toBe(200)
+    expect((await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })).body.__type)
+      .toBe('UserNotConfirmedException')
+    expect((await call('ConfirmSignUp', { Username: email, ConfirmationCode: '000000x' })).body.__type).toBe('CodeMismatchException')
+    expect((await call('ConfirmSignUp', { Username: email, ConfirmationCode: server.cognito.sent.get(email) })).status).toBe(200)
+    expect((await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'wrong one' } })).body.__type)
+      .toBe('NotAuthorizedException')
+
+    const signIn = await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: 'Kid@Example.com', PASSWORD: 'long enough' } })
+    const tokens = signIn.body.AuthenticationResult as { AccessToken: string; RefreshToken: string }
+    const auth = { authorization: `Bearer ${tokens.AccessToken}`, 'content-type': 'application/json' }
+
+    expect((await fetch(`${base}/api/me`)).status).toBe(401)
+    const board = { id: BOARD, title: 'Maths', openedAt: Date.now() }
+    expect((await fetch(`${base}/api/me/boards`, { method: 'POST', headers: auth, body: JSON.stringify({ boards: [board] }) })).status).toBe(204)
+    const me = await fetch(`${base}/api/me`, { headers: auth })
+    expect(me.headers.get('cache-control')).toBe('no-store')
+    expect(await me.json()).toEqual({ prefs: null, boards: [board], owned: [], trash: [] })
+
+    const refreshed = await call('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: tokens.RefreshToken } })
+    expect(refreshed.body.AuthenticationResult).toMatchObject({ AccessToken: expect.any(String) })
+
+    // Deleting the account ends its refresh token and its data.
+    expect((await fetch(`${base}/api/me`, { method: 'DELETE', headers: auth })).status).toBe(204)
+    expect((await call('InitiateAuth', { AuthFlow: 'REFRESH_TOKEN_AUTH', AuthParameters: { REFRESH_TOKEN: tokens.RefreshToken } })).body.__type)
+      .toBe('NotAuthorizedException')
+    expect((await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })).body.__type)
+      .toBe('NotAuthorizedException')
+  })
+
+  it('sends everyone on a board away when its owner deletes it, and keeps them out', async () => {
+    server = await startLocalServer({ port: 0 })
+    const base = `http://127.0.0.1:${server.port}`
+    const call = cognito(base)
+    const email = 'maker@example.com'
+    await call('SignUp', { Username: email, Password: 'long enough' })
+    await call('ConfirmSignUp', { Username: email, ConfirmationCode: server.cognito.sent.get(email) })
+    const signIn = await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'long enough' } })
+    const auth = { authorization: `Bearer ${(signIn.body.AuthenticationResult as { AccessToken: string }).AccessToken}`, 'content-type': 'application/json' }
+    const url = `ws://127.0.0.1:${server.port}/?board=${BOARD}`
+    const key = 'K'.repeat(43)
+
+    const maker = client(url)
+    await maker.opened
+    maker.send({ type: 'hello', name: 'Happy Panda', color: '#F25B3A', key })
+    await maker.until(m => m.some(x => x.type === 'state'))
+    const guest = client(url)
+    await guest.opened
+    guest.send({ type: 'hello', name: 'Brave Otter', color: '#4FB3E8' })
+    await guest.until(m => m.some(x => x.type === 'state'))
+
+    const claim = await fetch(`${base}/api/me/claims`, { method: 'POST', headers: auth, body: JSON.stringify({ claims: [{ board: BOARD, key }] }) })
+    expect(await claim.json()).toEqual({ owned: [BOARD] })
+    expect((await fetch(`${base}/api/me/boards/${BOARD}/trash`, { method: 'POST', headers: auth })).status).toBe(204)
+    const closed = new Promise<void>(resolve => guest.ws.on('close', () => resolve()))
+    await guest.until(m => m.some(x => x.type === 'error' && x.code === 'board-deleted'))
+    await closed
+
+    const late = client(url)
+    await late.opened
+    late.send({ type: 'hello', name: 'Calm Owl', color: '#5DD0A8' })
+    await late.until(m => m.some(x => x.type === 'error'))
+    expect(late.inbox).toEqual([{ type: 'error', code: 'board-deleted', message: 'This board was deleted.' }])
+  })
+
+  it('resets a forgotten password with a code', async () => {
+    server = await startLocalServer({ port: 0 })
+    const call = cognito(`http://127.0.0.1:${server.port}`)
+    const email = 'teacher@example.com'
+    await call('SignUp', { Username: email, Password: 'first password' })
+    await call('ConfirmSignUp', { Username: email, ConfirmationCode: server.cognito.sent.get(email) })
+    expect((await call('ForgotPassword', { Username: 'nobody@example.com' })).status).toBe(200) // says nothing about who has an account
+    await call('ForgotPassword', { Username: email })
+    expect((await call('ConfirmForgotPassword', { Username: email, ConfirmationCode: server.cognito.sent.get(email), Password: 'second password' })).status).toBe(200)
+    expect((await call('InitiateAuth', { AuthFlow: 'USER_PASSWORD_AUTH', AuthParameters: { USERNAME: email, PASSWORD: 'second password' } })).status).toBe(200)
+  })
+
+  it('answers the browser’s CORS check', async () => {
+    server = await startLocalServer({ port: 0 })
+    const res = await fetch(`http://127.0.0.1:${server.port}/api/me`, { method: 'OPTIONS', headers: { origin: 'http://localhost:5173' } })
+    expect(res.status).toBe(204)
+    expect(res.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+    expect(res.headers.get('access-control-allow-headers')).toContain('authorization')
+  })
+})

@@ -3,6 +3,7 @@
 // landing page. CloudFront serves index.html for all of them (infra/template.yaml).
 
 import { isBoardId, newBoardId } from '@grooveboard/shared'
+import { creatorKeys } from './creatorKeys'
 
 export type Route = { kind: 'home' } | { kind: 'board'; id: string }
 
@@ -36,14 +37,15 @@ export const inPageClick = (go: () => void) => (e: LinkClick) => {
   go()
 }
 
-/** What the address bar asks for. /new makes a board and puts its address in place of
- * /new, so going back doesn't make another one. */
+/** What the address bar asks for. /new makes a board (with its creator key: this browser
+ * started it) and puts its address in place of /new, so going back doesn't make another. */
 export function currentRoute(): Route {
   const { pathname } = window.location
   const id = boardIdFromPath(pathname)
   if (id) return { kind: 'board', id }
   if (isNewBoardPath(pathname)) {
     const fresh = newBoardId()
+    creatorKeys.make(fresh)
     window.history.replaceState(null, '', boardPath(fresh))
     return { kind: 'board', id: fresh }
   }

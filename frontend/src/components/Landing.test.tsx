@@ -1,33 +1,31 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { defaultBoardTitle } from '@grooveboard/shared'
 import { Landing } from './Landing'
+import { oldEnough } from '../account/age'
 import { LandingArt } from './LandingArt'
 import { BoardsDrawer } from './BoardsDrawer'
-import type { BoardList, RecentBoard } from '../lib/prefs'
+import type { RecentBoard } from '../lib/prefs'
+import { fakeServices, memoryBoards, testAccount, type FakeServices } from '../test/fakeServices'
 
 const DAY = 24 * 60 * 60 * 1000
 const id = (n: number) => `6f1c2a4e-8b3d-4c5e-9f70-${String(n).padStart(12, '0')}`
+const ME = { name: 'Happy Panda', color: '#F25B3A' }
 
-/** A list of boards kept in memory, as an account's list could be later. */
-function boardList(boards: RecentBoard[]): BoardList & { boards: RecentBoard[] } {
-  return {
-    boards,
-    list() { return [...this.boards] },
-    forget(id) { this.boards = this.boards.filter(b => b.id !== id) },
-  }
-}
-
-function setup(boards: RecentBoard[] = []) {
-  const list = boardList(boards)
+function setup(boards: RecentBoard[] = [], services: FakeServices = fakeServices()) {
+  const list = memoryBoards(boards)
+  const { account, keys } = testAccount(services, list)
   const onOpenBoard = vi.fn()
   const onNewBoard = vi.fn()
-  render(<Landing boards={list} onOpenBoard={onOpenBoard} onNewBoard={onNewBoard} />)
-  return { list, onOpenBoard, onNewBoard }
+  render(<Landing account={account} me={ME} onOpenBoard={onOpenBoard} onNewBoard={onNewBoard} />)
+  return { list, account, keys, services, onOpenBoard, onNewBoard }
 }
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  localStorage.clear()
+})
 
 describe('Landing, new here', () => {
   it('says what GrooveBoard is and starts a board in one press', async () => {
@@ -121,29 +119,167 @@ describe('Landing, coming back', () => {
   })
 })
 
-describe('Landing, accounts (not built yet)', () => {
-  it('offers Sign in and Create account in the header, both versions', async () => {
-    setup()
-    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    const dialog = screen.getByRole('dialog', { name: 'Sign in' })
-    expect(dialog).toHaveTextContent('Coming soon')
-    expect(dialog).toHaveTextContent('you don’t need one')
-    await userEvent.click(within(dialog).getByRole('button', { name: 'Got it' }))
-    expect(screen.queryByRole('dialog')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
-    expect(screen.getByRole('dialog', { name: 'Create an account' })).toBeInTheDocument()
-  })
+describe('Landing, accounts', () => {
+  const EMAIL = 'kid@example.com'
+  const PASSWORD = 'purple elephants dance'
+  const dialog = () => within(screen.getByRole('dialog'))
+  const type = async (label: string | RegExp, text: string) => userEvent.type(dialog().getByLabelText(label), text)
 
-  it('switches between signing in and creating an account', async () => {
+  it('offers Sign in and Create account in the header, and switches between them', async () => {
     setup()
     await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Create an account' }))
-    expect(screen.getByRole('dialog', { name: 'Create an account' })).toBeInTheDocument()
-    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign in' }))
     expect(screen.getByRole('dialog', { name: 'Sign in' })).toBeInTheDocument()
+    expect(dialog().getByLabelText('Email')).toHaveAttribute('autocomplete', 'username')
+    expect(dialog().getByLabelText('Password')).toHaveAttribute('autocomplete', 'current-password')
+    await userEvent.click(dialog().getByRole('button', { name: 'Create an account' }))
+    expect(screen.getByRole('dialog', { name: 'Create an account' })).toBeInTheDocument()
+    await userEvent.click(dialog().getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('dialog', { name: 'Sign in' })).toBeInTheDocument()
+    await userEvent.click(dialog().getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('tells someone coming back that their list is only on this device', async () => {
+  it('signs in, and then the header and the list are the account’s', async () => {
+    const services = fakeServices()
+    services.addUser(EMAIL, PASSWORD, { boards: [{ id: id(7), title: 'Planned on my laptop', openedAt: Date.now() }] })
+    setup([], services)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await type('Email', EMAIL)
+    await type('Password', PASSWORD)
+    await userEvent.click(dialog().getByRole('button', { name: 'Sign in' }))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Your account' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome back, Happy Panda.')
+    expect(await screen.findByRole('link', { name: /Planned on my laptop/ })).toBeInTheDocument()
+    expect(screen.getByText('The boards you’ve opened, on every device you sign in on.')).toBeInTheDocument()
+    expect(screen.queryByRole('complementary')).toBeNull() // no "keep your boards" note
+  })
+
+  it('says when the email and password don’t match', async () => {
+    const services = fakeServices()
+    services.addUser(EMAIL, PASSWORD)
+    setup([], services)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await type('Email', EMAIL)
+    await type('Password', 'not my password')
+    await userEvent.click(dialog().getByRole('button', { name: 'Sign in' }))
+    expect(dialog().getByRole('alert')).toHaveTextContent('That email and password don’t match')
+  })
+
+  it('creates an account: email, password, birthday, then the code from the email', async () => {
+    const { services, list } = setup([{ id: id(1), title: 'Made before signing up', openedAt: Date.now() }])
+    await userEvent.click(within(screen.getByRole('complementary')).getByRole('button', { name: 'Create an account' }))
+    await type('Email', EMAIL)
+    await type('Password', 'short')
+    await userEvent.selectOptions(dialog().getByLabelText('Month'), 'March')
+    await userEvent.selectOptions(dialog().getByLabelText('Year'), '1990')
+    await userEvent.click(dialog().getByRole('button', { name: 'Create account' }))
+    expect(dialog().getByRole('alert')).toHaveTextContent('at least 8 characters')
+
+    await userEvent.clear(dialog().getByLabelText('Password'))
+    await type('Password', PASSWORD)
+    await userEvent.click(dialog().getByRole('button', { name: 'Create account' }))
+    expect(screen.getByRole('dialog', { name: 'Check your email' })).toHaveTextContent('k***@t***')
+
+    await type('Code', '000000')
+    await userEvent.click(dialog().getByRole('button', { name: 'Confirm' }))
+    expect(dialog().getByRole('alert')).toHaveTextContent('That code isn’t right')
+    await userEvent.clear(dialog().getByLabelText('Code'))
+    await type('Code', services.codes.get(EMAIL)!)
+    await userEvent.click(dialog().getByRole('button', { name: 'Confirm' }))
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Your account' })).toBeInTheDocument()
+    // The board opened before signing up is in the account now.
+    expect(screen.getByRole('link', { name: /Made before signing up/ })).toBeInTheDocument()
+    expect(list.boards).toEqual([])
+    await waitFor(() => expect(services.kept(EMAIL)!.boards.map(b => b.title)).toEqual(['Made before signing up']))
+  })
+
+  it('doesn’t make an account for someone too young, and remembers that on this device', async () => {
+    const { services } = setup()
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(dialog().getByText('We ask everyone. It isn’t saved.')).toBeInTheDocument()
+    await type('Email', EMAIL)
+    await type('Password', PASSWORD)
+    await userEvent.selectOptions(dialog().getByLabelText('Month'), 'January')
+    await userEvent.selectOptions(dialog().getByLabelText('Year'), String(new Date().getFullYear() - 10))
+    await userEvent.click(dialog().getByRole('button', { name: 'Create account' }))
+    expect(dialog().getByText('Sorry, you can’t make a GrooveBoard account.')).toBeInTheDocument()
+    expect(services.users.size).toBe(0)
+
+    await userEvent.click(dialog().getByRole('button', { name: 'Got it' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(dialog().getByText('Sorry, you can’t make a GrooveBoard account.')).toBeInTheDocument()
+  })
+
+  it('asks for the code when an account made earlier was never confirmed', async () => {
+    const { services } = setup()
+    await services.fetch('https://cognito.test/', {
+      method: 'POST', headers: { 'x-amz-target': 'AWSCognitoIdentityProviderService.SignUp' },
+      body: JSON.stringify({ Username: EMAIL, Password: PASSWORD }),
+    })
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await type('Email', EMAIL)
+    await type('Password', PASSWORD)
+    await userEvent.click(dialog().getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('dialog', { name: 'Check your email' })).toHaveTextContent('We sent you a new code')
+    await type('Code', services.codes.get(EMAIL)!)
+    await userEvent.click(dialog().getByRole('button', { name: 'Confirm' }))
+    expect(screen.getByRole('button', { name: 'Your account' })).toBeInTheDocument()
+  })
+
+  it('resets a forgotten password with a code, and signs in', async () => {
+    const services = fakeServices()
+    services.addUser(EMAIL, 'forgotten one')
+    setup([], services)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Forgot your password?' }))
+    await type('Email', EMAIL)
+    await userEvent.click(dialog().getByRole('button', { name: 'Send me a code' }))
+    expect(screen.getByRole('dialog', { name: 'Set a new password' })).toBeInTheDocument()
+    await type('Code', services.codes.get(EMAIL)!)
+    await type('New password', PASSWORD)
+    await userEvent.click(dialog().getByRole('button', { name: 'Set password and sign in' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Your account' })).toBeInTheDocument()
+  })
+
+  async function signedIn() {
+    const services = fakeServices()
+    services.addUser(EMAIL, PASSWORD)
+    const t = setup([], services)
+    await act(() => t.account.signIn(EMAIL, PASSWORD))
+    return t
+  }
+
+  it('shows the account, and signs out', async () => {
+    await signedIn()
+    expect(screen.getByText(/No boards yet/)).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Your account' }))
+    expect(screen.getByRole('dialog', { name: 'Your account' })).toHaveTextContent(EMAIL)
+    await userEvent.click(dialog().getByRole('button', { name: 'Sign out' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('A simple whiteboard')
+  })
+
+  it('deletes the account after asking', async () => {
+    const { services } = await signedIn()
+    await userEvent.click(screen.getByRole('button', { name: 'Your account' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete account' }))
+    expect(screen.getByRole('dialog', { name: 'Delete your account?' })).toHaveTextContent('every board you made')
+    await userEvent.click(dialog().getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete account' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete my account' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(services.users.size).toBe(0)
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+  })
+
+  it('tells someone coming back, signed out, that their list is only on this device', async () => {
     setup([{ id: id(1), title: 'Volcano project', openedAt: Date.now() }])
     const note = screen.getByRole('complementary', { name: 'Keep your boards on every device' })
     expect(note).toHaveTextContent('only on this device')
@@ -154,6 +290,90 @@ describe('Landing, accounts (not built yet)', () => {
   it('has no such note for someone new', () => {
     setup()
     expect(screen.queryByRole('complementary')).toBeNull()
+  })
+})
+
+describe('Landing, deleting boards and the trash', () => {
+  const EMAIL = 'maker@example.com'
+  const PASSWORD = 'long enough'
+  const dialog = () => within(screen.getByRole('dialog'))
+
+  /** Signed in, with "Volcano project" made on this browser (claimed) and "Book club" someone else's. */
+  async function withBoards() {
+    const services = fakeServices()
+    services.addUser(EMAIL, PASSWORD)
+    const t = setup([], services)
+    await act(() => t.account.signIn(EMAIL, PASSWORD))
+    const key = t.account.startBoard(id(1))
+    services.startBoard(id(1), key, 'Volcano project')
+    services.startBoard(id(2), undefined, 'Book club')
+    await act(async () => {
+      t.account.boards.remember({ id: id(1), title: 'Volcano project', openedAt: Date.now() })
+      t.account.boards.remember({ id: id(2), title: 'Book club', openedAt: Date.now() - 1000 })
+      await t.account.flush()
+    })
+    return t
+  }
+
+  it('deletes a board you made into the trash, with a moment to undo; others’ boards only come off the list', async () => {
+    const { services, keys } = await withBoards()
+    expect(keys.made.size).toBe(0) // claimed, so done with
+    expect(screen.queryByRole('button', { name: 'Delete Book club' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Remove Book club from this list' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    expect(screen.queryByRole('link', { name: /Volcano project/ })).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('“Volcano project” is in your trash.')
+    expect(services.boards.get(id(1))?.trashedAt).toBeDefined()
+    expect(screen.getByRole('button', { name: 'Trash (1)' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(screen.getByRole('link', { name: /Volcano project/ })).toBeInTheDocument()
+    expect(services.boards.get(id(1))?.trashedAt).toBeUndefined()
+    expect(screen.queryByRole('button', { name: /Trash/ })).toBeNull()
+  })
+
+  it('restores from the trash, and deletes forever after asking', async () => {
+    const { services } = await withBoards()
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Trash (1)' }))
+    expect(screen.getByRole('dialog', { name: 'Trash' })).toHaveTextContent('Volcano project')
+    expect(screen.getByRole('dialog', { name: 'Trash' })).toHaveTextContent('gone for good on')
+    await userEvent.click(dialog().getByRole('button', { name: 'Restore Volcano project' }))
+    expect(dialog().getByText('The trash is empty.')).toBeInTheDocument()
+    await userEvent.click(dialog().getByRole('button', { name: 'Done' }))
+    expect(screen.getByRole('link', { name: /Volcano project/ })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Trash (1)' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete Volcano project forever' }))
+    expect(dialog().getByRole('group', { name: 'Delete Volcano project for good?' })).toHaveTextContent('can’t be undone')
+    await userEvent.click(dialog().getByRole('button', { name: 'Keep it' }))
+    expect(services.boards.get(id(1))?.gone).toBeUndefined()
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete Volcano project forever' }))
+    await userEvent.click(dialog().getByRole('button', { name: 'Delete forever' }))
+    expect(dialog().getByRole('status')).toHaveTextContent('deleted for good')
+    expect(services.boards.get(id(1))?.gone).toBe(true)
+    await userEvent.click(dialog().getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('button', { name: /Trash/ })).toBeNull()
+    expect(screen.queryByRole('link', { name: /Volcano project/ })).toBeNull()
+  })
+
+  it('says so when a board can’t be deleted (offline), and keeps it', async () => {
+    const { services } = await withBoards()
+    services.online = false
+    await userEvent.click(screen.getByRole('button', { name: 'Delete Volcano project' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Couldn’t delete “Volcano project”')
+    expect(screen.getByRole('link', { name: /Volcano project/ })).toBeInTheDocument()
+  })
+})
+
+describe('oldEnough', () => {
+  it('counts whole months, so nobody is let in early', () => {
+    const now = new Date(2026, 11, 13) // 13 December 2026
+    expect(oldEnough(2013, 10, now)).toBe(true) // November 2013: 13 years and a month
+    expect(oldEnough(2013, 11, now)).toBe(false) // December 2013: may not be 13 until later this month
+    expect(oldEnough(2014, 0, now)).toBe(false)
   })
 })
 

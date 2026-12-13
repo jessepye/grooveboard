@@ -32,4 +32,20 @@ export function newBoardId(): string {
 }
 
 export const isBoardId = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
+
+// A creator key proves "this browser started that board": 32 random bytes, base64url.
+// The browser that starts a board keeps it, and sends it in its hello; the service keeps
+// only a hash. Signed in (then or later), the browser hands the key to the account, which
+// claims the board with it: only the board's owner can delete it. A board link alone can't
+// claim a board, because the key never leaves the browser that made it, except to GrooveBoard.
+const CREATOR_KEY = /^[A-Za-z0-9_-]{43}$/
+
+export function newCreatorKey(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32))
+  let bin = ''
+  for (const b of bytes) bin += String.fromCharCode(b)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+}
+
+export const isCreatorKey = (s: unknown): s is string => typeof s === 'string' && CREATOR_KEY.test(s)
 export const isItemId = (s: unknown): s is string => typeof s === 'string' && ITEM_ID.test(s)

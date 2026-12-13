@@ -2,7 +2,10 @@
 // DynamoDB one (same contract tests), minus durability: a restart forgets everything.
 
 import { DEFAULT_META, LIMITS, type BoardMeta, type Item, type PagedItem } from '@grooveboard/shared'
-import { CONNECTION_TTL_MS, DAY_MS, itemBytes, type AddResult, type BoardConnection, type ConnectionRecord, type Store } from './types'
+import {
+  CONNECTION_TTL_MS, DAY_MS, itemBytes,
+  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Store,
+} from './types'
 
 interface Conn extends ConnectionRecord {
   expiresAt: number
@@ -18,6 +21,9 @@ interface Board {
   items: Map<string, { page: number; item: Item; bytes: number }>
   bytes: number
   expiresAt: number
+  keyHash?: string
+  owner?: string
+  trashedAt?: number
 }
 
 export interface BoardLimits {
@@ -84,16 +90,22 @@ export class MemoryStore implements Store {
   }
 
   async setMeta(board: string, meta: Partial<BoardMeta>, now: number) {
+    if (this.boards.get(board)?.trashedAt !== undefined) return false
     const b = this.board(board, now)
     b.meta = { ...b.meta, ...meta }
+    return true
   }
 
-  async touchBoard(board: string, now: number) {
+  async openBoard(board: string, now: number, keyHash?: string): Promise<BoardState> {
     const b = this.boards.get(board)
+    if (b?.trashedAt !== undefined) return 'trashed'
     if (b) b.expiresAt = now + LIMITS.retentionDays * DAY_MS
+    else if (keyHash) this.board(board, now).keyHash = keyHash
+    return 'open'
   }
 
   async addItems(board: string, page: number, items: Item[], now: number): Promise<AddResult> {
+    if (this.boards.get(board)?.trashedAt !== undefined) return { ok: false, reason: 'board-deleted' }
     const b = this.board(board, now)
     const sizes = items.map(itemBytes)
     const bytes = sizes.reduce((a, s) => a + s, 0)
@@ -139,6 +151,46 @@ export class MemoryStore implements Store {
 
   async deleteBoard(board: string) {
     this.boards.delete(board)
+  }
+
+  async claimBoard(board: string, keyHash: string, owner: string, now: number) {
+    const b = this.boards.get(board)
+    if (b && (b.trashedAt !== undefined || b.keyHash !== keyHash || (b.owner && b.owner !== owner))) return false
+    const claimed = b ?? this.board(board, now)
+    claimed.keyHash = keyHash
+    claimed.owner = owner
+    return true
+  }
+
+  async ownedBoards(owner: string): Promise<OwnedBoard[]> {
+    return [...this.boards.entries()]
+      .filter(([, b]) => b.owner === owner)
+      .map(([id, b]) => ({ id, title: b.meta.title ?? DEFAULT_META.title, ...(b.trashedAt === undefined ? {} : { trashedAt: b.trashedAt }) }))
+  }
+
+  async trashBoard(board: string, owner: string, now: number) {
+    const b = this.boards.get(board)
+    if (!b || b.owner !== owner || b.trashedAt !== undefined) return false
+    b.trashedAt = now
+    b.expiresAt = now + LIMITS.trashDays * DAY_MS
+    return true
+  }
+
+  async restoreBoard(board: string, owner: string, now: number) {
+    const b = this.boards.get(board)
+    if (!b || b.owner !== owner || b.trashedAt === undefined) return false
+    delete b.trashedAt
+    b.expiresAt = now + LIMITS.retentionDays * DAY_MS
+    return true
+  }
+
+  async destroyBoard(board: string, owner: string, now: number): Promise<BoardState | null> {
+    const b = this.boards.get(board)
+    if (!b || b.owner !== owner) return null
+    const was: BoardState = b.trashedAt === undefined ? 'open' : 'trashed'
+    // What DynamoDB keeps until its TTL removes it: a board nobody owns or can open.
+    this.boards.set(board, { meta: {}, items: new Map(), bytes: 0, expiresAt: now, trashedAt: b.trashedAt ?? now })
+    return was
   }
 
   private board(id: string, now: number): Board {

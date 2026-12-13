@@ -45,6 +45,15 @@ const aws: BreakerAws = {
         : { ThrottlingRateLimit: 0, ThrottlingBurstLimit: 0 },
     }))
   },
+  async setAccountThrottle(on) {
+    if (!env.ACCOUNT_API_ID) return
+    await apigw.send(new UpdateStageCommand({
+      ApiId: env.ACCOUNT_API_ID, StageName: '$default',
+      DefaultRouteSettings: on
+        ? { ThrottlingRateLimit: num(env.ACCOUNT_THROTTLE_RATE, 50), ThrottlingBurstLimit: num(env.ACCOUNT_THROTTLE_BURST, 100) }
+        : { ThrottlingRateLimit: 0, ThrottlingBurstLimit: 0 },
+    }))
+  },
   async setConcurrency(fn, n) {
     if (n === null) await lambda.send(new DeleteFunctionConcurrencyCommand({ FunctionName: fn }))
     else await lambda.send(new PutFunctionConcurrencyCommand({ FunctionName: fn, ReservedConcurrentExecutions: n }))
@@ -64,6 +73,9 @@ const breaker = createBreaker({
     realtimeConcurrency: num(env.REALTIME_CONCURRENCY) || null,
     tableName: env.TABLE_NAME ?? '',
     distributionId: env.DISTRIBUTION_ID,
+    accountApiId: env.ACCOUNT_API_ID || undefined,
+    accountFunction: env.ACCOUNT_FUNCTION || undefined,
+    accountMemoryMb: num(env.ACCOUNT_MEMORY_MB, 256),
     hourly: num(env.HOURLY_LIMIT),
     daily: num(env.DAILY_LIMIT),
     monthly: num(env.MONTHLY_LIMIT),

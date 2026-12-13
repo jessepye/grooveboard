@@ -2,9 +2,11 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >-
   GrooveBoard: the website (S3 + CloudFront at the apex domain), the realtime service
-  (API Gateway WebSocket API + one Lambda function + DynamoDB at ws.<domain>), board
+  (API Gateway WebSocket API + one Lambda function + DynamoDB at ws.<domain>), accounts
+  (a Cognito user pool, and an HTTP API + one Lambda function at api.<domain>), board
   retention (DynamoDB TTL + a cleanup function), and a cost breaker that switches the
-  realtime service off when it costs too much. Deployed by infra/deploy.sh (infra/README.md).
+  realtime service and the accounts API off when they cost too much. Deployed by
+  infra/deploy.sh (infra/README.md).
 
 # CloudFront only takes certificates from us-east-1, and the certificate is made here.
 Rules:
@@ -49,6 +51,16 @@ Parameters:
     Default: 1000
     MinValue: 1
     Description: Messages the WebSocket API accepts in a burst.
+  AccountThrottleRate:
+    Type: Number
+    Default: 50
+    MinValue: 1
+    Description: Requests per second the accounts API accepts from all browsers together (steady).
+  AccountThrottleBurst:
+    Type: Number
+    Default: 100
+    MinValue: 1
+    Description: Requests the accounts API accepts in a burst.
   BreakerHourly:
     Type: Number
     Default: 3
@@ -193,7 +205,8 @@ Resources:
             Override: true
             ContentSecurityPolicy: !Sub >-
               default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline';
-              img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' wss://ws.${Domain};
+              img-src 'self' data: blob:; font-src 'self' data:;
+              connect-src 'self' wss://ws.${Domain} https://api.${Domain} https://cognito-idp.${AWS::Region}.amazonaws.com;
               frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'
           StrictTransportSecurity:
             Override: true
@@ -284,7 +297,11 @@ Resources:
   # ─────────────────────────────────────────────────────────────── the board data
   # One table (backend/src/store/dynamo.ts has the layout). Boards expire 30 days after
   # they were last opened: TTL removes the board's settings item, and its stream starts
-  # the cleanup function, which removes the rest.
+  # the cleanup function, which removes the rest. A board in its owner's trash expires
+  # 30 days after it went there, the same way.
+  #
+  # The "owner" index lists the boards each account made (only their settings items
+  # carry ownerId): the trash, and deleting them all with the account.
   Table:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -294,11 +311,21 @@ Resources:
           AttributeType: S
         - AttributeName: sk
           AttributeType: S
+        - AttributeName: ownerId
+          AttributeType: S
       KeySchema:
         - AttributeName: pk
           KeyType: HASH
         - AttributeName: sk
           KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: owner   # backend/src/store/dynamo.ts OWNER_INDEX
+          KeySchema:
+            - AttributeName: ownerId
+              KeyType: HASH
+          Projection:
+            ProjectionType: INCLUDE
+            NonKeyAttributes: [title, trashedAt]
       TimeToLiveSpecification:
         AttributeName: expiresAt
         Enabled: true
@@ -426,6 +453,275 @@ Resources:
       LogGroupName: !Sub /aws/lambda/${RealtimeFunction}
       RetentionInDays: 14
 
+  # ─────────────────────────────────────────────────────────────── accounts
+  # Optional accounts: signing up, in and out, and resetting a password are Cognito's
+  # (the browser calls Cognito's API itself: frontend/src/account/cognito.ts). An account
+  # keeps its settings and its list of boards through the accounts API at api.<domain>,
+  # which only runs for a request carrying a token Cognito signed (AccountAuthorizer).
+  #
+  # The user pool is kept if the stack is ever deleted or the pool replaced: it holds
+  # people's accounts. Email comes from Cognito's own sender, which allows about 50
+  # emails a day; past that, send through SES (infra/README.md, "Accounts").
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      UserPoolName: !Sub ${AWS::StackName}-users
+      UserPoolTier: LITE   # sign-up, sign-in and password resets; free for the first 10,000 people a month
+      DeletionProtection: ACTIVE
+      UsernameAttributes: [email]
+      UsernameConfiguration:
+        CaseSensitive: false
+      AutoVerifiedAttributes: [email]
+      UserAttributeUpdateSettings:
+        AttributesRequireVerificationBeforeUpdate: [email]
+      Schema:
+        - Name: email
+          AttributeDataType: String
+          Mutable: true
+          Required: true
+      # Long rather than complicated: easier for younger people, and as strong.
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: false
+          RequireUppercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+          TemporaryPasswordValidityDays: 7
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: verified_email
+            Priority: 1
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: false
+      MfaConfiguration: 'OFF'
+      EmailConfiguration:
+        EmailSendingAccount: COGNITO_DEFAULT
+      VerificationMessageTemplate:
+        DefaultEmailOption: CONFIRM_WITH_CODE
+        EmailSubject: Your GrooveBoard code
+        EmailMessage: >-
+          Your GrooveBoard code is {####}. Type it where GrooveBoard asks for it.
+          If you didn't ask for a code, you can ignore this email.
+
+  # The website's sign-in. No secret (a web page can't keep one); passwords go to Cognito
+  # over HTTPS (USER_PASSWORD_AUTH). People stay signed in on a device for a year, or
+  # until they sign out.
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: web
+      UserPoolId: !Ref UserPool
+      GenerateSecret: false
+      ExplicitAuthFlows: [ALLOW_USER_PASSWORD_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED   # "wrong email or password", never "no such account"
+      EnableTokenRevocation: true
+      AuthSessionValidity: 15
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 365
+      TokenValidityUnits:
+        AccessToken: minutes
+        IdToken: minutes
+        RefreshToken: days
+      ReadAttributes: [email, email_verified]
+      WriteAttributes: [email]
+
+  ApiCertificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Sub api.${Domain}
+      ValidationMethod: DNS
+      DomainValidationOptions:
+        - DomainName: !Sub api.${Domain}
+          HostedZoneId: !Ref HostedZoneId
+
+  # https://api.<domain>: one route per thing the accounts API does (shared/src/account.ts),
+  # each behind the token check. CORS lets only the site's pages call it.
+  AccountApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-accounts
+      Description: GrooveBoard accounts API (settings and boards lists)
+      ProtocolType: HTTP
+      DisableExecuteApiEndpoint: true   # only through api.<domain>
+      CorsConfiguration:
+        AllowOrigins:
+          - !Sub https://${Domain}
+          - !Sub https://www.${Domain}
+        AllowHeaders: [authorization, content-type]
+        AllowMethods: [GET, POST, PUT, DELETE]
+        MaxAge: 86400
+
+  AccountAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref AccountApi
+      Name: cognito
+      AuthorizerType: JWT
+      IdentitySource: [$request.header.Authorization]
+      JwtConfiguration:
+        Issuer: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/${UserPool}
+        Audience: [!Ref UserPoolClient]
+
+  AccountIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref AccountApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt AccountFunction.Arn
+      PayloadFormatVersion: '2.0'
+
+  # No catch-all route: a browser's CORS check (OPTIONS) must never meet the token check.
+  AccountGetMeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: GET /me
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountDeleteMeRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: DELETE /me
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountPrefsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: PUT /me/prefs
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountBoardsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/boards
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountForgetBoardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: DELETE /me/boards/{id}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountClaimsRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/claims
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountTrashBoardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/boards/{id}/trash
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountRestoreBoardRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: POST /me/boards/{id}/restore
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+  AccountDeleteForeverRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref AccountApi
+      RouteKey: DELETE /me/trash/{id}
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AccountAuthorizer
+      Target: !Sub integrations/${AccountIntegration}
+
+  # The cost breaker throttles this stage to 0 to switch it off, like the WebSocket one.
+  AccountStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref AccountApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: !Ref AccountThrottleRate
+        ThrottlingBurstLimit: !Ref AccountThrottleBurst
+
+  ApiDomain:
+    Type: AWS::ApiGatewayV2::DomainName
+    Properties:
+      DomainName: !Sub api.${Domain}
+      DomainNameConfigurations:
+        - CertificateArn: !Ref ApiCertificate
+          EndpointType: REGIONAL
+          SecurityPolicy: TLS_1_2
+
+  ApiMapping:
+    Type: AWS::ApiGatewayV2::ApiMapping
+    DependsOn: AccountStage
+    Properties:
+      ApiId: !Ref AccountApi
+      DomainName: !Ref ApiDomain
+      Stage: $default
+
+  ApiRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Sub api.${Domain}
+      Type: A
+      AliasTarget:
+        DNSName: !GetAtt ApiDomain.RegionalDomainName
+        HostedZoneId: !GetAtt ApiDomain.RegionalHostedZoneId
+
+  AccountFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Description: GrooveBoard accounts API (an account's settings, boards list and trash)
+      CodeUri: ../backend/dist/account/
+      MemorySize: 256   # keep in step with the breaker's ACCOUNT_MEMORY_MB
+      Timeout: 29   # API Gateway waits 30 s; deleting an account deletes all its boards
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref UserPool
+          WS_MANAGEMENT_ENDPOINT: !Sub https://${WebSocketApi}.execute-api.${AWS::Region}.amazonaws.com/live
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref Table
+        - Statement:
+            - Effect: Allow
+              Action: cognito-idp:AdminDeleteUser   # "Delete my account"
+              Resource: !GetAtt UserPool.Arn
+            - Effect: Allow
+              Action: execute-api:ManageConnections   # sends everyone away from a deleted board
+              Resource: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${WebSocketApi}/live/*/@connections/*
+
+  AccountPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref AccountFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${AccountApi}/*
+
+  AccountFunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AccountFunction}
+      RetentionInDays: 14
+
   CleanupFunction:
     Type: AWS::Serverless::Function
     Properties:
@@ -459,7 +755,7 @@ Resources:
   # ─────────────────────────────────────────────────────────────── the cost breaker
   # Every 5 minutes, prices the last hour's and day's usage (backend/src/breaker/); over
   # BreakerHourly or BreakerDaily, it switches the realtime service off: the stage's
-  # throttling to 0 and the function's concurrency to 0. The site stays up and shows
+  # throttling to 0 and the function's concurrency to 0, and the accounts API's stage too. The site stays up and shows
   # "Offline". An AWS Budget on the actual bill trips it too.
   # Back on: the "AWS breaker" workflow, or the payload {"action": "on"}.
   BreakerFunction:
@@ -479,6 +775,11 @@ Resources:
           REALTIME_MEMORY_MB: 256
           REALTIME_CONCURRENCY: !Ref MaxConcurrency
           DISTRIBUTION_ID: !Ref SiteCdn
+          ACCOUNT_API_ID: !Ref AccountApi
+          ACCOUNT_FUNCTION: !Ref AccountFunction
+          ACCOUNT_MEMORY_MB: 256
+          ACCOUNT_THROTTLE_RATE: !Ref AccountThrottleRate
+          ACCOUNT_THROTTLE_BURST: !Ref AccountThrottleBurst
           NEWS_TOPIC: !Ref BreakerNews
           HOURLY_LIMIT: !Ref BreakerHourly
           DAILY_LIMIT: !Ref BreakerDaily
@@ -493,7 +794,9 @@ Resources:
               Resource: !GetAtt Table.Arn
             - Effect: Allow
               Action: apigateway:PATCH
-              Resource: !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${WebSocketApi}/stages/live
+              Resource:
+                - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${WebSocketApi}/stages/live
+                - !Sub arn:${AWS::Partition}:apigateway:${AWS::Region}::/apis/${AccountApi}/stages/*
             - Effect: Allow
               Action: [lambda:PutFunctionConcurrency, lambda:DeleteFunctionConcurrency]
               Resource: !GetAtt RealtimeFunction.Arn
@@ -626,5 +929,17 @@ Outputs:
       aws lambda invoke --function-name <this> --payload '{"action": "status"}' --cli-binary-format raw-in-base64-out out.json
     Value: !Ref BreakerFunction
   TableName:
-    Description: The DynamoDB table holding the boards.
+    Description: The DynamoDB table holding the boards and what accounts keep.
     Value: !Ref Table
+  AccountApiUrl:
+    Description: The accounts API (the frontend's VITE_API_URL).
+    Value: !Sub https://api.${Domain}
+  CognitoUrl:
+    Description: Where the browser signs in (the frontend's VITE_COGNITO_URL).
+    Value: !Sub https://cognito-idp.${AWS::Region}.amazonaws.com/
+  UserPoolClientId:
+    Description: The website's sign-in client (the frontend's VITE_COGNITO_CLIENT_ID; not a secret).
+    Value: !Ref UserPoolClient
+  UserPoolId:
+    Description: The user pool holding the accounts (Cognito in the AWS console).
+    Value: !Ref UserPool

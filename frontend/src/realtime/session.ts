@@ -37,7 +37,8 @@ export interface SocketLike {
 }
 
 export type Change = Exclude<BoardOp, { type: 'load' }>
-export type Status = 'connecting' | 'live' | 'offline' | 'room-full'
+/** 'deleted': the board is in its owner's trash, or deleted for good. */
+export type Status = 'connecting' | 'live' | 'offline' | 'room-full' | 'deleted'
 export type Notice = { kind: 'board-full' } | { kind: 'unavailable' }
 
 export interface CursorInfo {
@@ -80,6 +81,9 @@ export interface SessionOptions {
   url: string
   boardId: string
   identity: { name: string; color: string }
+  /** The creator key, for a board started on this browser and not claimed yet
+   * (lib/creatorKeys.ts): the first hello starts the board with it. */
+  creatorKey?: string
   socket?: (url: string) => SocketLike
 }
 
@@ -156,15 +160,15 @@ export class BoardSession {
 
   /** Try again now (the browser came back online, or the tab became visible). */
   retryNow() {
-    if (this.stopped || this.snap.status === 'room-full' || (this.ws && this.ws.readyState <= OPEN)) return
+    if (this.stopped || this.turnedAway() || (this.ws && this.ws.readyState <= OPEN)) return
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer)
     this.reconnectTimer = null
     this.connect()
   }
 
-  /** Try to join again after the board had too many people. */
+  /** Try to join again after the board had too many people, or once it is restored. */
   rejoin() {
-    if (this.stopped || this.snap.status !== 'room-full') return
+    if (this.stopped || !this.turnedAway()) return
     this.ws?.close()
     this.set({ status: 'connecting' })
     this.connect()
@@ -190,7 +194,8 @@ export class BoardSession {
     this.joined = false
     ws.onopen = () => {
       this.attempts = 0
-      this.sendNow({ type: 'hello', ...this.opts.identity, page: this.page })
+      const key = this.opts.creatorKey
+      this.sendNow({ type: 'hello', ...this.opts.identity, page: this.page, ...(key ? { key } : {}) })
     }
     ws.onmessage = e => {
       try {
@@ -212,7 +217,7 @@ export class BoardSession {
     this.sentLog = []
     this.outbox = [...recent, ...this.outbox]
     this.set({ peers: [], cursors: {}, live: {}, pending: this.outbox.length })
-    if (this.stopped || this.snap.status === 'room-full') return
+    if (this.stopped || this.turnedAway()) return
     this.set({ status: 'offline' })
     const delay = Math.min(15_000, 500 * 2 ** this.attempts) + Math.random() * 250
     this.attempts++
@@ -338,6 +343,12 @@ export class BoardSession {
       case 'room-full':
         this.set({ status: 'room-full' })
         return
+      case 'board-deleted':
+        // Nothing to keep trying: changes not sent can't go anywhere either.
+        this.outbox = []
+        this.sentLog = []
+        this.set({ status: 'deleted', pending: 0, peers: [], cursors: {}, live: {} })
+        return
       case 'unavailable':
         this.set({ notice: { kind: 'unavailable' } })
         return
@@ -347,6 +358,11 @@ export class BoardSession {
       case 'invalid':
         console.warn('GrooveBoard: the service refused a message:', msg.message)
     }
+  }
+
+  /** The service said no (crowded, or deleted): don't reconnect on our own. */
+  private turnedAway() {
+    return this.snap.status === 'room-full' || this.snap.status === 'deleted'
   }
 
   private sweepLive() {

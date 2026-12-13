@@ -50,3 +50,6 @@ export function timeAgo(at: number, now = Date.now()) {
   if (d < 30) return `${d} day${d === 1 ? '' : 's'} ago`
   return new Date(at).toLocaleDateString()
 }
+
+/** "12 January", the way people say a date. */
+export const longDate = (ms: number) => new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })

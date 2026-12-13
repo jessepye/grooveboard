@@ -287,6 +287,35 @@ describe('BoardSession', () => {
     expect(FakeSocket.all).toHaveLength(1)
   })
 
+  it('sends the creator key in hello, for a board this browser started', () => {
+    session.stop()
+    const key = 'k'.repeat(43)
+    session = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: ME, creatorKey: key, socket: url => new FakeSocket(url) })
+    session.start()
+    sock().open()
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0, key }])
+  })
+
+  it('stops, and drops what wasn’t sent, when the board is deleted; tries again when asked (restored)', () => {
+    join()
+    sock().drop()
+    session.add(0, [stroke('waiting')]) // offline: waits in the outbox
+    vi.advanceTimersByTime(1000)
+    sock().open()
+    sock().receive({ type: 'error', code: 'board-deleted', message: 'This board was deleted.' })
+    sock().drop()
+    vi.advanceTimersByTime(60_000)
+    expect(session.getSnapshot()).toMatchObject({ status: 'deleted', pending: 0 })
+    expect(FakeSocket.all).toHaveLength(2)
+    session.retryNow()
+    expect(FakeSocket.all).toHaveLength(2)
+
+    session.rejoin()
+    expect(session.getSnapshot().status).toBe('connecting')
+    sock().open()
+    expect(sock().types()).toEqual(['hello'])
+  })
+
   it('shares the cursor only when someone else is there to see it', () => {
     join()
     session.cursor(0, 10, 10)

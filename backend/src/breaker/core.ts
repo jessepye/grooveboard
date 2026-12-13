@@ -4,16 +4,19 @@
 // AWS has no setting that caps a bill. The WebSocket API is open to anyone with a board
 // link, and every message, and every copy of it sent to the others on a board, is billed.
 // So every 5 minutes this reads AWS's usage counters (CloudWatch: WebSocket messages and
-// connections, Lambda runs and run time, DynamoDB reads and writes, CloudFront requests
-// and bytes), prices them at list prices, and trips when the last hour or the last day
-// comes to more than the limits in infra/deploy.sh. The counters lag a few minutes; the
-// bill lags up to a day, so the bill is the backstop instead: an AWS Budget publishes to
-// SNS when the month's actual GrooveBoard spending passes its limit, which trips it too.
+// connections, accounts API requests, Lambda runs and run time, DynamoDB reads and
+// writes, CloudFront requests and bytes), prices them at list prices, and trips when the
+// last hour or the last day comes to more than the limits in infra/deploy.sh. The
+// counters lag a few minutes; the bill lags up to a day, so the bill is the backstop
+// instead: an AWS Budget publishes to SNS when the month's actual GrooveBoard spending
+// passes its limit, which trips it too.
 //
 // Tripped means:
 //   - the WebSocket API's stage is throttled to 0 (API Gateway refuses every connection
 //     and message before anything billable runs),
-//   - the realtime Lambda may run 0 copies (a second lock on the same door).
+//   - the realtime Lambda may run 0 copies (a second lock on the same door),
+//   - the accounts API's stage is throttled to 0 too (signing in still works, but the
+//     boards list and settings stay as each device last had them).
 // The website itself stays up (S3 + CloudFront cost next to nothing) and says the board
 // can't connect. It stays off until someone turns it back on: the "Breaker" workflow on
 // GitHub, or the payload {"action": "on"}. Turning it on starts the count again from that
@@ -28,6 +31,7 @@ export const PERIOD_S = 300 // usage is counted in 5-minute buckets
 // List prices in us-east-1 (December 2026), in dollars.
 export const PRICES = {
   apiMessage: 1.0 / 1e6, // WebSocket messages, each 32 KB counted as one, both directions
+  httpRequest: 1.0 / 1e6, // HTTP API (the accounts API) requests
   apiConnectionMinute: 0.25 / 1e6,
   assumedMinutesPerConnection: 60, // counted from connects; generous on purpose
   lambdaGbSecond: 0.0000133334, // arm64
@@ -48,6 +52,10 @@ export interface BreakerConfig {
   realtimeConcurrency?: number | null
   tableName: string
   distributionId?: string
+  /** The accounts API (an HTTP API) and its function, if there is one. */
+  accountApiId?: string
+  accountFunction?: string
+  accountMemoryMb?: number
   hourly: number
   daily: number
   monthly?: number
@@ -77,6 +85,8 @@ export interface BreakerAws {
   putState(state: BreakerState): Promise<void>
   /** off: throttle the WebSocket stage to 0; on: back to its normal limits. */
   setThrottle(on: boolean): Promise<void>
+  /** The same for the accounts API's stage. */
+  setAccountThrottle(on: boolean): Promise<void>
   /** n = 0 stops the function; null removes the reservation. */
   setConcurrency(fn: string, n: number | null): Promise<void>
   notify(subject: string, text: string): Promise<void>
@@ -96,17 +106,22 @@ export function metricsFor(cfg: BreakerConfig): Metric[] {
     { key: 'writes', ns: 'AWS/DynamoDB', name: 'ConsumedWriteCapacityUnits', dims: table },
     { key: 'cdnRequests', ns: 'AWS/CloudFront', name: 'Requests', dims: cdn, global: true },
     { key: 'cdnBytes', ns: 'AWS/CloudFront', name: 'BytesDownloaded', dims: cdn, global: true },
+    { key: 'accountRequests', ns: 'AWS/ApiGateway', name: 'Count', dims: { ApiId: cfg.accountApiId ?? '' } },
+    { key: 'accountRuns', ns: 'AWS/Lambda', name: 'Invocations', dims: { FunctionName: cfg.accountFunction ?? '' } },
+    { key: 'accountMs', ns: 'AWS/Lambda', name: 'Duration', dims: { FunctionName: cfg.accountFunction ?? '' } },
   ].filter(m => Object.values(m.dims).every(Boolean))
 }
 
 const round = (x: number) => Math.round(x * 10000) / 10000
 
 /** Dollars for some usage: {api, lambda, table, cdn, total}. */
-export function estimate(u: Record<string, number>, cfg: Pick<BreakerConfig, 'realtimeMemoryMb'>, p = PRICES) {
+export function estimate(u: Record<string, number>, cfg: Pick<BreakerConfig, 'realtimeMemoryMb' | 'accountMemoryMb'>, p = PRICES) {
   const n = (k: string) => Number(u[k]) || 0
+  const lambda = (runs: number, ms: number, mb: number) => runs * (p.lambdaRun + p.logsPerRun) + (ms / 1000) * (mb / 1024) * p.lambdaGbSecond
   const parts = {
-    api: n('messages') * p.apiMessage + n('connects') * p.assumedMinutesPerConnection * p.apiConnectionMinute,
-    lambda: n('runs') * (p.lambdaRun + p.logsPerRun) + (n('ms') / 1000) * (cfg.realtimeMemoryMb / 1024) * p.lambdaGbSecond,
+    api: n('messages') * p.apiMessage + n('connects') * p.assumedMinutesPerConnection * p.apiConnectionMinute
+      + n('accountRequests') * p.httpRequest,
+    lambda: lambda(n('runs'), n('ms'), cfg.realtimeMemoryMb) + lambda(n('accountRuns'), n('accountMs'), cfg.accountMemoryMb ?? 256),
     table: n('reads') * p.dynamoRead + n('writes') * p.dynamoWrite,
     cdn: (n('cdnBytes') / 1e9) * p.cdnGb + n('cdnRequests') * p.cdnRequest,
   }
@@ -144,6 +159,7 @@ export function createBreaker({ aws, config, now = Date.now, log = () => {} }: {
   const switches: [string, (on: boolean) => Promise<void>][] = [
     ['the WebSocket API (throttled to 0)', on => aws.setThrottle(on)],
     ['the realtime function (0 copies)', on => aws.setConcurrency(cfg.realtimeFunction, on ? cfg.realtimeConcurrency || null : 0)],
+    ...(cfg.accountApiId ? [['the accounts API (throttled to 0)', (on: boolean) => aws.setAccountThrottle(on)] as [string, (on: boolean) => Promise<void>]] : []),
   ]
 
   async function flip(on: boolean) {

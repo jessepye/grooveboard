@@ -44,4 +44,10 @@ export const LIMITS = {
   maxMessagesPerWindow: 200,
   /** Days a board is kept after it was last opened or changed. */
   retentionDays: 30,
+  /** Days a deleted board stays in its owner's trash before it is deleted for good. */
+  trashDays: 30,
+  /** Boards on one account's list (the oldest go when it is full), and boards in one
+   * request to the accounts API (shared/src/account.ts). */
+  maxAccountBoards: 1000,
+  maxBoardsPerRequest: 100,
 } as const
