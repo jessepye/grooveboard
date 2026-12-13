@@ -2,6 +2,12 @@
 // API needs no SDK for these calls (none of them is signed with AWS keys). Locally the
 // dev server answers the same calls (backend/src/local/cognito.ts).
 //
+// "Continue with Google" is OAuth's code flow with PKCE, through Cognito's sign-in
+// addresses at auth.<domain>: the browser goes to /oauth2/authorize (which sends it on to
+// Google, and Google back to Cognito, and Cognito back to /signed-in with a code), then
+// trades the code at /oauth2/token. The PKCE verifier proves the tab that started the
+// sign-in is the one finishing it.
+//
 // Errors come back as CognitoError, with Cognito's name for what went wrong (`code`) and
 // a message written for the person at the keyboard.
 
@@ -51,6 +57,14 @@ export function friendlyMessage(code: string, message = ''): string {
       if (/email/i.test(message) && /format/i.test(message)) return 'That doesn’t look like an email address.'
       if (/no registered\/verified email/i.test(message)) return 'This account isn’t confirmed yet, so its password can’t be reset. Sign in to get a new code.'
       return 'Something in the form isn’t right. Check it and try again.'
+    case 'UserLambdaValidationException':
+      // The pre sign-up check (backend/src/signup/app.ts).
+      if (/GOOGLE_ACCOUNT/.test(message)) return 'This email already has an account that signs in with Google. Use “Continue with Google”.'
+      return 'Something went wrong. Try again in a moment.'
+    case 'google':
+      return 'Signing in with Google didn’t work. Try again.'
+    case 'google-cancelled':
+      return 'You didn’t finish signing in with Google. Try again when you’re ready.'
     case 'network':
       return 'Can’t reach GrooveBoard. Check your internet connection and try again.'
     default:
@@ -83,11 +97,34 @@ export interface Cognito {
   resetPassword(email: string, code: string, password: string): Promise<void>
   /** Ends a refresh token (signing out). */
   revoke(refreshToken: string): Promise<void>
+  /** "Continue with Google", when this site offers it. */
+  google: GoogleSignIn | null
 }
 
-export function createCognito({ url, clientId, fetch: fetchFn = (...a) => fetch(...a), now = Date.now }: {
+export interface GoogleSignIn {
+  /** Where to send the browser: Google's sign-in, by way of Cognito. */
+  authorizeUrl(p: { redirectUri: string; state: string; challenge: string }): string
+  /** The tokens for the code Cognito sent the browser back with. Throws CognitoError. */
+  exchange(p: { code: string; verifier: string; redirectUri: string }): Promise<Tokens>
+  /** Where to send the browser to end Cognito's own sign-in session, coming back to `back`. */
+  logoutUrl(back: string): string
+}
+
+/** A PKCE pair: the verifier stays in this tab; the challenge (its SHA-256) goes to Cognito. */
+export async function pkce(): Promise<{ verifier: string; challenge: string }> {
+  const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)))
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))
+  return { verifier, challenge: base64url(new Uint8Array(digest)) }
+}
+
+const base64url = (bytes: Uint8Array) =>
+  btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+
+export function createCognito({ url, clientId, domain = null, fetch: fetchFn = (...a) => fetch(...a), now = Date.now }: {
   url: string
   clientId: string
+  /** Cognito's sign-in addresses (config.ts COGNITO_DOMAIN); null: no Google. */
+  domain?: string | null
   fetch?: typeof fetch
   now?: () => number
 }): Cognito {
@@ -147,5 +184,38 @@ export function createCognito({ url, clientId, fetch: fetchFn = (...a) => fetch(
     revoke: async refreshToken => {
       await call('RevokeToken', { Token: refreshToken })
     },
+    google: domain ? googleSignIn(domain.replace(/\/+$/, '')) : null,
+  }
+
+  function googleSignIn(base: string): GoogleSignIn {
+    return {
+      authorizeUrl: ({ redirectUri, state, challenge }) => `${base}/oauth2/authorize?${new URLSearchParams({
+        response_type: 'code', client_id: clientId, redirect_uri: redirectUri, identity_provider: 'Google',
+        scope: 'openid email', state, code_challenge: challenge, code_challenge_method: 'S256',
+      })}`,
+      async exchange({ code, verifier, redirectUri }) {
+        let res: Response
+        try {
+          res = await fetchFn(`${base}/oauth2/token`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams({ grant_type: 'authorization_code', client_id: clientId, code, redirect_uri: redirectUri, code_verifier: verifier }),
+          })
+        } catch {
+          throw new CognitoError('network', friendlyMessage('network'))
+        }
+        const data = (await res.json().catch(() => ({}))) as Record<string, unknown>
+        if (!res.ok || typeof data.access_token !== 'string' || typeof data.id_token !== 'string') {
+          throw new CognitoError('google', friendlyMessage('google'), String(data.error ?? res.status))
+        }
+        return {
+          accessToken: data.access_token,
+          idToken: data.id_token,
+          refreshToken: typeof data.refresh_token === 'string' ? data.refresh_token : '',
+          expiresAt: now() + Number(data.expires_in ?? 3600) * 1000,
+        }
+      },
+      logoutUrl: back => `${base}/logout?${new URLSearchParams({ client_id: clientId, logout_uri: back })}`,
+    }
   }
 }

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UserPrefs } from '@grooveboard/shared'
-import { fakeServices, memoryBoards, memoryStorage, testAccount, type FakeServices } from '../test/fakeServices'
+import { AUTH_URL, SITE, fakeServices, memoryBoards, memoryStorage, testAccount, type FakeServices } from '../test/fakeServices'
 import { CognitoError, createCognito, friendlyMessage, readClaims } from './cognito'
 
 const id = (n: number) => `6f1c2a4e-8b3d-4c5e-9f70-${String(n).padStart(12, '0')}`
@@ -262,6 +262,121 @@ describe('boards you made, and the trash', () => {
     account.boards.remember({ id: id(2), title: 'Someone else’s', openedAt: T })
     await expect(account.boards.deleteBoard(id(2))).rejects.toMatchObject({ status: 404 })
     expect(account.boards.list().map(b => b.id)).toEqual([id(2)])
+  })
+})
+
+describe('Continue with Google', () => {
+  it('goes to Google by way of Cognito, with a PKCE challenge and a state for the way back', async () => {
+    const { account, navigated } = testAccount(services)
+    expect(account.offersGoogle).toBe(true)
+    await account.continueWithGoogle()
+    const url = new URL(navigated[0])
+    expect(url.origin + url.pathname).toBe(`${AUTH_URL}/oauth2/authorize`)
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      response_type: 'code', client_id: 'test', redirect_uri: `${SITE}/signed-in`, identity_provider: 'Google',
+      scope: 'openid email', code_challenge_method: 'S256', state: expect.any(String), code_challenge: expect.stringMatching(/^[\w-]{43}$/),
+    })
+    expect(testAccount(services, memoryBoards(), { google: false }).account.offersGoogle).toBe(false)
+  })
+
+  it('asks a new Google account its age before anything is saved, then signs in with this device’s boards', async () => {
+    const { account } = testAccount(services, memoryBoards([{ id: id(1), title: 'Mine', openedAt: T }]))
+    const back = services.google(await account.googleSignInUrl(), 'new@gmail.com')
+    expect(await account.finishGoogle(back)).toEqual({ kind: 'new-account', email: 'new@gmail.com' })
+    expect(account.getState().user).toBeNull()
+    expect(services.calls).not.toContain('POST /me/boards')
+    await account.confirmNewAccount()
+    expect(account.getState().user).toEqual({ email: 'new@gmail.com' })
+    await account.flush()
+    const sub = [...services.googleUsers.values()][0].sub
+    expect(services.accounts.get(sub)!.boards.map(b => b.title)).toEqual(['Mine'])
+  })
+
+  it('signs straight in to a Google account that is already in use', async () => {
+    const first = testAccount(services, memoryBoards([{ id: id(1), title: 'Mine', openedAt: T }])).account
+    await first.finishGoogle(services.google(await first.googleSignInUrl(), 'kid@gmail.com'))
+    await first.confirmNewAccount()
+    await first.flush()
+
+    const { account } = testAccount(services)
+    expect(await account.finishGoogle(services.google(await account.googleSignInUrl(), 'kid@gmail.com'))).toEqual({ kind: 'signed-in' })
+    expect(account.boards.list().map(b => b.title)).toEqual(['Mine'])
+  })
+
+  it('isn’t asked its age again with nothing in it yet: saying yes saved this device’s settings', async () => {
+    const first = testAccount(services).account
+    first.prefsChanged(prefs)
+    await first.finishGoogle(services.google(await first.googleSignInUrl(), 'kid@gmail.com'))
+    await first.confirmNewAccount()
+    expect(services.calls).toContain('PUT /me/prefs')
+
+    const { account } = testAccount(services)
+    expect(await account.finishGoogle(services.google(await account.googleSignInUrl(), 'kid@gmail.com'))).toEqual({ kind: 'signed-in' })
+  })
+
+  it('deletes a new Google account whose person is too young', async () => {
+    const { account } = testAccount(services)
+    await account.finishGoogle(services.google(await account.googleSignInUrl(), 'young@gmail.com'))
+    await account.refuseNewAccount()
+    expect(services.googleUsers.size).toBe(0)
+    expect(account.getState().user).toBeNull()
+  })
+
+  it('opens the email account with the same address: Cognito links them, and the second try signs in', async () => {
+    services.addUser(EMAIL, PASSWORD, { boards: [{ id: id(9), title: 'From my laptop', openedAt: T }] })
+    const { account, navigated } = testAccount(services)
+    const first = await account.finishGoogle(services.google(await account.googleSignInUrl(), EMAIL))
+    expect(first.kind).toBe('again')
+    expect(navigated).toEqual([first.kind === 'again' ? first.url : ''])
+    expect(await account.finishGoogle(services.google(navigated[0], EMAIL))).toEqual({ kind: 'signed-in' })
+    expect(account.boards.list().map(b => b.title)).toEqual(['From my laptop'])
+  })
+
+  it('says so when Google sign-in was cancelled, or didn’t start in this tab', async () => {
+    const { account } = testAccount(services)
+    const cancelled = services.google(await account.googleSignInUrl(), null)
+    await expect(account.finishGoogle(cancelled)).rejects.toMatchObject({ code: 'google-cancelled' })
+    const other = testAccount(services).account // another tab: no verifier here
+    const back = services.google(await other.googleSignInUrl(), 'x@gmail.com')
+    await expect(testAccount(services).account.finishGoogle(back)).rejects.toMatchObject({ code: 'google' })
+    // A code works once, and only with the tab's own verifier and state.
+    const { account: tab } = testAccount(services)
+    const url = await tab.googleSignInUrl()
+    await expect(tab.finishGoogle(services.google(url, 'x@gmail.com').replace(/state=[^&]+/, 'state=forged'))).rejects.toMatchObject({ code: 'google' })
+  })
+
+  it('gives the same answer to the same way back (React may finish twice)', async () => {
+    const { account } = testAccount(services)
+    const back = services.google(await account.googleSignInUrl(), 'twice@gmail.com')
+    const [a, b] = await Promise.all([account.finishGoogle(back), account.finishGoogle(back)])
+    expect(a).toBe(b)
+    expect(services.calls.filter(c => c === 'oauth2 token')).toHaveLength(1)
+  })
+
+  it('signs out of Cognito’s session too, by leaving the page for a moment', async () => {
+    const { account, navigated } = testAccount(services)
+    await account.finishGoogle(services.google(await account.googleSignInUrl(), 'kid@gmail.com'))
+    await account.confirmNewAccount()
+    navigated.length = 0
+    await account.signOut()
+    expect(account.getState().user).toBeNull()
+    expect(navigated).toEqual([`${AUTH_URL}/logout?client_id=test&logout_uri=${encodeURIComponent(`${SITE}/`)}`])
+    expect(services.calls).toContain('cognito RevokeToken')
+  })
+
+  it('doesn’t leave the page when signing out of an email account', async () => {
+    services.addUser(EMAIL, PASSWORD)
+    const { account, navigated } = testAccount(services)
+    await account.signIn(EMAIL, PASSWORD)
+    await account.signOut()
+    expect(navigated).toEqual([])
+  })
+
+  it('refuses an email account for an address that signs in with Google', async () => {
+    const { account } = testAccount(services)
+    await account.finishGoogle(services.google(await account.googleSignInUrl(), 'g@gmail.com'))
+    await account.confirmNewAccount()
+    await expect(testAccount(services).account.signUp('g@gmail.com', 'long enough')).rejects.toThrow('signs in with Google')
   })
 })
 

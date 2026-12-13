@@ -4,7 +4,9 @@
 // those events into calls on the accounts app (app.ts), wired to DynamoDB, Cognito, and
 // the WebSocket API's @connections API (to close connections to a deleted board).
 
-import { AdminDeleteUserCommand, CognitoIdentityProviderClient, UserNotFoundException } from '@aws-sdk/client-cognito-identity-provider'
+import {
+  AdminDeleteUserCommand, CognitoIdentityProviderClient, ListUsersCommand, UserNotFoundException,
+} from '@aws-sdk/client-cognito-identity-provider'
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb'
 import { endBoard } from '../realtime/app'
 import { ApiGatewaySender } from '../realtime/sender'
@@ -49,15 +51,26 @@ export function createHandler(app: Accounts) {
 }
 
 export class CognitoIdentity implements Identity {
-  private client = new CognitoIdentityProviderClient({})
-  constructor(private userPoolId: string) {}
+  constructor(
+    private userPoolId: string,
+    private client: Pick<CognitoIdentityProviderClient, 'send'> = new CognitoIdentityProviderClient({}),
+  ) {}
 
   async deleteUser(user: string) {
+    // An account made with an email and password has its id (`sub`) as its username.
+    if (await this.deleteByName(user)) return
+    // One made by signing in with Google is named "Google_<Google's id>": find it by its id.
+    const found = await this.client.send(new ListUsersCommand({ UserPoolId: this.userPoolId, Filter: `sub = "${user.replace(/["\\]/g, '')}"`, Limit: 1 }))
+    for (const u of found.Users ?? []) if (u.Username) await this.deleteByName(u.Username)
+  }
+
+  /** False if there's no such user (deleted already, or named differently). */
+  private async deleteByName(username: string): Promise<boolean> {
     try {
-      // A user pool signed in by email takes the account's id (`sub`) as its username.
-      await this.client.send(new AdminDeleteUserCommand({ UserPoolId: this.userPoolId, Username: user }))
+      await this.client.send(new AdminDeleteUserCommand({ UserPoolId: this.userPoolId, Username: username }))
+      return true
     } catch (err) {
-      if (err instanceof UserNotFoundException || (err as { name?: string })?.name === 'UserNotFoundException') return
+      if (err instanceof UserNotFoundException || (err as { name?: string })?.name === 'UserNotFoundException') return false
       throw err
     }
   }

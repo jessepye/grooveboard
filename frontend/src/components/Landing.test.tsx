@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { defaultBoardTitle } from '@grooveboard/shared'
+import { defaultBoardTitle, type UserPrefs } from '@grooveboard/shared'
 import { Landing } from './Landing'
 import { oldEnough } from '../account/age'
 import { LandingArt } from './LandingArt'
@@ -12,6 +12,7 @@ import { fakeServices, memoryBoards, testAccount, type FakeServices } from '../t
 const DAY = 24 * 60 * 60 * 1000
 const id = (n: number) => `6f1c2a4e-8b3d-4c5e-9f70-${String(n).padStart(12, '0')}`
 const ME = { name: 'Happy Panda', color: '#F25B3A' }
+const PREFS: UserPrefs = { ...ME, theme: 'sunny', toolbarSide: 'auto', showCursors: true, snapShapes: false }
 
 function setup(boards: RecentBoard[] = [], services: FakeServices = fakeServices()) {
   const list = memoryBoards(boards)
@@ -290,6 +291,105 @@ describe('Landing, accounts', () => {
   it('has no such note for someone new', () => {
     setup()
     expect(screen.queryByRole('complementary')).toBeNull()
+  })
+})
+
+describe('Landing, Continue with Google', () => {
+  const EMAIL = 'kid@example.com'
+  const dialog = () => within(screen.getByRole('dialog'))
+
+  /** Back at /signed-in from Google, signed in there as `email` (null: cancelled). */
+  async function backFromGoogle(email: string | null, services = fakeServices(), boards: RecentBoard[] = []) {
+    const list = memoryBoards(boards)
+    const { account, navigated } = testAccount(services, list)
+    account.prefsChanged(PREFS) // as App does
+    const query = services.google(await account.googleSignInUrl(), email)
+    window.history.replaceState(null, '', `/signed-in${query}`)
+    render(<Landing account={account} me={ME} onOpenBoard={vi.fn()} onNewBoard={vi.fn()} />)
+    return { account, services, list, navigated }
+  }
+
+  afterEach(() => window.history.replaceState(null, '', '/'))
+
+  it('is offered above the email forms, and goes to Google', async () => {
+    const services = fakeServices()
+    const { account, navigated } = testAccount(services)
+    render(<Landing account={account} me={ME} onOpenBoard={vi.fn()} onNewBoard={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(dialog().getByText('or with your email')).toBeInTheDocument()
+    await userEvent.click(dialog().getByRole('button', { name: 'Continue with Google' }))
+    await waitFor(() => expect(navigated).toHaveLength(1))
+    expect(new URL(navigated[0]).searchParams.get('identity_provider')).toBe('Google')
+
+    await userEvent.click(dialog().getByRole('button', { name: 'Create an account' }))
+    expect(dialog().getByRole('button', { name: 'Continue with Google' })).toBeInTheDocument()
+  })
+
+  it('isn’t offered where the site has no Google sign-in', async () => {
+    const { account } = testAccount(fakeServices(), memoryBoards(), { google: false })
+    render(<Landing account={account} me={ME} onOpenBoard={vi.fn()} onNewBoard={vi.fn()} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(dialog().queryByRole('button', { name: 'Continue with Google' })).toBeNull()
+    await userEvent.click(dialog().getByRole('button', { name: 'Create an account' }))
+    expect(dialog().getByLabelText('Email')).toHaveFocus()
+  })
+
+  it('asks a new account when its person was born, then signs in with this device’s boards', async () => {
+    const { services } = await backFromGoogle(EMAIL, fakeServices(), [{ id: id(1), title: 'Made before signing up', openedAt: Date.now() }])
+    expect(await screen.findByRole('dialog', { name: 'One more thing' })).toHaveTextContent(`as ${EMAIL}`)
+    expect(window.location.pathname).toBe('/')
+    expect(window.location.search).toBe('')
+
+    await userEvent.click(dialog().getByRole('button', { name: 'Continue' }))
+    expect(dialog().getByRole('alert')).toHaveTextContent('Choose the month and year')
+    await userEvent.selectOptions(dialog().getByLabelText('Month'), 'March')
+    await userEvent.selectOptions(dialog().getByLabelText('Year'), '1990')
+    await userEvent.click(dialog().getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Your account' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Made before signing up/ })).toBeInTheDocument()
+    expect(services.googleUsers.size).toBe(1)
+  })
+
+  it('deletes a new account at once for someone too young, and remembers that on this device', async () => {
+    const { services } = await backFromGoogle(EMAIL)
+    await screen.findByRole('dialog', { name: 'One more thing' })
+    await userEvent.selectOptions(dialog().getByLabelText('Month'), 'January')
+    await userEvent.selectOptions(dialog().getByLabelText('Year'), String(new Date().getFullYear() - 10))
+    await userEvent.click(dialog().getByRole('button', { name: 'Continue' }))
+    expect(dialog().getByText('Sorry, you can’t make a GrooveBoard account.')).toBeInTheDocument()
+    await waitFor(() => expect(services.googleUsers.size).toBe(0))
+    expect(screen.queryByRole('button', { name: 'Your account' })).toBeNull()
+
+    // Trying again with another Google account doesn't ask again.
+    cleanup()
+    await backFromGoogle('sibling@example.com', services)
+    expect(await screen.findByText('Sorry, you can’t make a GrooveBoard account.')).toBeInTheDocument()
+    await waitFor(() => expect(services.googleUsers.size).toBe(0))
+  })
+
+  it('signs an account Google made before straight in', async () => {
+    const services = fakeServices()
+    const first = await backFromGoogle(EMAIL, services)
+    await screen.findByRole('dialog', { name: 'One more thing' })
+    await userEvent.selectOptions(dialog().getByLabelText('Month'), 'March')
+    await userEvent.selectOptions(dialog().getByLabelText('Year'), '1990')
+    await userEvent.click(dialog().getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await first.account.signOut()
+    cleanup()
+
+    await backFromGoogle(EMAIL, services)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Your account' })).toBeInTheDocument())
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('says so when signing in with Google was cancelled', async () => {
+    await backFromGoogle(null)
+    expect(await screen.findByRole('dialog', { name: 'Sign in' })).toBeInTheDocument()
+    expect(dialog().getByRole('alert')).toHaveTextContent('You didn’t finish signing in with Google')
+    expect(window.location.pathname).toBe('/')
   })
 })
 

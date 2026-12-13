@@ -139,6 +139,31 @@ refresh token). Creating an account asks for a birth month and year, the same wa
 everyone, and refuses under 13 (the audience is 13 and up); the date is not sent or kept,
 and a refusal is remembered on the device so the form can't simply be tried again.
 
+**"Continue with Google"** is Cognito's too (on Cognito's Lite plan, Google users count like
+any others). The button skips Cognito's hosted page: it goes straight to Cognito's
+`/oauth2/authorize` with `identity_provider=Google`, on `auth.<domain>` so Google's screen
+names GrooveBoard's own address, and comes back to `/signed-in` with a code, which the browser
+trades for the usual tokens (the OAuth code flow with PKCE; the client has no secret).
+Google is asked only for `openid email`. What happens on the way back:
+
+- **A new account is asked its age first.** An account Google sign-in has just made
+  (Cognito names it `google_…`) with nothing in it gets the same birth month and year
+  question before anything is saved. Under 13, it is deleted at once (`DELETE /me` with
+  its new token) and the refusal is remembered on the device, as on the form; on a device
+  that refused before, it is deleted without asking. Saying yes saves this device's
+  settings to it at once, which is how it isn't asked again.
+- **One email, one account.** A Cognito trigger before sign-up (`backend/src/signup/`)
+  links a first Google sign-in to a confirmed email-and-password account with the same
+  (Google-verified) address, so both ways open the same account. Cognito then fails that
+  first sign-in (a known quirk of linking), and the browser goes round once more, by
+  itself. The other way round, signing up with a password for an address that already
+  signs in with Google is refused, with a message saying to use Google.
+- **Signing out** of an account opened with Google also ends Cognito's session (by way of
+  its `/logout`), so the next person on a shared computer isn't signed straight back in.
+
+Google is off unless the deploy has a Google client (`infra/README.md`): no button, and
+nothing of it in the stack.
+
 **The accounts API** (`backend/src/account/`, routes at the top of `shared/src/account.ts`)
 is one Lambda function behind an API Gateway HTTP API at `api.<domain>`. API Gateway
 checks the Cognito token before the function runs, and the function only ever learns the
@@ -161,4 +186,5 @@ otherwise.
 
 **Running it locally:** `npm run dev`'s server answers the accounts API at `/api/` and
 stands in for Cognito at `/cognito/` (`backend/src/local/cognito.ts`, same requests and
-error codes), printing the codes it would have emailed.
+error codes), printing the codes it would have emailed. Its "Continue with Google" is a
+pretend Google: a page that asks which email to sign in as.

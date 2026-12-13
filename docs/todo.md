@@ -17,6 +17,8 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [ ] Run Actions → AWS breaker → `status` once, to see the estimates
 - [ ] After the accounts deploy: create an account on `grooveboard.online` (the code email arrives, maybe in spam), sign in on a second device and see the same boards and name, reset the password, delete the account
 - [ ] After the trash deploy: check the `owner` index finished building (DynamoDB → Tables → Indexes), start a board signed in, open it in a second browser, delete it (the second browser is sent away), restore it from the trash, delete it forever; delete an account that has boards and check they're gone
+- [ ] Turn on "Continue with Google": a Google OAuth client and the `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` secrets, then deploy (`infra/README.md`, "Sign in with Google")
+- [ ] Then try it: a new Google account (asked its age; under 13 refused), the same one on a second device, a Google account with the address of an existing email account (opens that account), sign out on a shared computer, and a school Google account if one is at hand
 
 ---
 
@@ -30,7 +32,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [ ] Get listed where teachers look for Jamboard replacements (AlternativeTo, teacher communities, roundup posts)
 - [ ] Accounts' email through SES from `grooveboard.online`: Cognito's own sender allows ~50 emails a day and comes from `no-reply@verificationemail.com`, which school email may filter (`infra/README.md`, "Accounts")
 - [ ] A privacy page (what an account keeps, the age question, deleting an account), linked from the sign-up form and the footer
-- [ ] Sign in with Google (most school accounts are Google's): Cognito's hosted sign-in or Google Identity Services
+- [ ] More ways to sign in, if people ask: Microsoft (school Microsoft 365 accounts; Cognito OIDC federation, free for 50 users a month, then per user) or Apple (needs the $99 a year developer program)
 
 ---
 
@@ -60,6 +62,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [x] "Wrong email or password" whether or not the account exists; sign-up under 13 refused (asked the same way for everyone, not kept)
 - [x] Accounts API: validated bodies (`shared/src/account.ts`), 1,000 boards a list, stage throttle, and the cost breaker switches it off with the realtime service
 - [x] The user pool is kept if the stack goes (Retain, deletion protection)
+- [x] Google sign-in: new accounts asked their age before anything is saved (under 13: deleted at once); linking only to a confirmed email account, and only for an address Google says is verified; the Google client secret is a GitHub secret passed as a NoEcho parameter
 - [x] Only the account that made a board can delete it: its claim needs the board's creator key, which only the browser that started it has (the service keeps a hash)
 - [ ] Sign-up spam: Cognito's 50-a-day email cap bounds it today; add a CAPTCHA or a WAF rate rule before moving email to SES
 
@@ -92,6 +95,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 
 ## Done
 
+- Continue with Google (Dec 2026): Sign in and Create an account have a "Continue with Google" button (on once the Google client is set up). It goes through Cognito to Google and back to `/signed-in`. A new account is asked when its person was born before anything is saved, and is deleted at once for under 13s; a Google account with the address of an email account opens that account (Cognito links them; the browser goes round twice); signing up with a password for an address that uses Google is refused. Signing out also ends Cognito's session. `npm run dev` has a pretend Google
 - Deleting boards, and the trash (Dec 2026): a board belongs to the account that made it (claimed with a creator key from the browser that started it, at once or at the next sign-in there). Its owner can delete it from its card on the landing page or in the drawer: it goes to the trash, where nobody can open it (anyone on it is sent away, and sees "This board was deleted"), with Undo and a Trash dialog to restore it or delete it for good; the trash empties itself after 30 days. Deleting an account deletes every board it made. Boards from before this belong to nobody and can only be taken off a list
 - Accounts (Dec 2026): Create an account and Sign in work. Email and password through Amazon Cognito, with a code by email to confirm and to reset a forgotten password; under 13 can't sign up (a birth month and year asked of everyone, not kept). An account keeps your boards list and settings (made-up name and color, theme, toolbar, switches), so they're the same on every device; signing in moves this device's boards into it. "Your account" on the landing page signs out or deletes the account. Built as the app's own forms calling Cognito, and an accounts API (`api.grooveboard.online`, HTTP API + Lambda, in the boards' table); the breaker covers it; `npm run dev` stands in for Cognito and prints the codes
 - Landing page (Dec 2026): `/` no longer starts a board straight away. New here: what GrooveBoard is, a big "Start a new board" button and how it works. Coming back: "Welcome back, anonymous user", the same button, the boards opened on this device (search once the list is long; a note when one may have expired), and a note that the list is only on this device, with Create an account and Sign in. Sign in and Create account are in the header too; accounts aren't built, so they say "coming soon". `/new` starts a board (the about and Jamboard pages link there; robots.txt keeps crawlers off it). A home button on the board's top bar (and the drawer's logo) goes back to `/`. On a phone the top bar takes two rows, so the title and the settings button are no longer squeezed off the screen

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createHandler } from './lambda'
+import { UserNotFoundException } from '@aws-sdk/client-cognito-identity-provider'
+import { CognitoIdentity, createHandler } from './lambda'
 import type { Accounts } from './app'
 
 const fakeApp = () => ({ handle: vi.fn(async () => ({ status: 200, body: { ok: 1 } as unknown })) }) satisfies Accounts
@@ -28,5 +29,37 @@ describe('the accounts Lambda handler', () => {
     expect(app.handle).toHaveBeenCalledWith({ method: 'POST', path: '/me/boards', user: null, body: '{"boards":[]}' })
     expect(res.statusCode).toBe(204)
     expect(res.body).toBeUndefined()
+  })
+})
+
+describe('deleting the Cognito user', () => {
+  const names = (send: ReturnType<typeof vi.fn>) => send.mock.calls.map(([c]) => [c.constructor.name, c.input])
+
+  it('deletes an email account by its id', async () => {
+    const send = vi.fn(async () => ({}))
+    await new CognitoIdentity('pool', { send } as never).deleteUser('uuid-1')
+    expect(names(send)).toEqual([['AdminDeleteUserCommand', { UserPoolId: 'pool', Username: 'uuid-1' }]])
+  })
+
+  it('finds an account made with Google by its id, since it is named after Google', async () => {
+    const send = vi.fn(async (c: { constructor: { name: string }; input: { Username?: string } }) => {
+      if (c.constructor.name === 'ListUsersCommand') return { Users: [{ Username: 'google_123' }] }
+      if (c.input.Username === 'uuid-2') throw new UserNotFoundException({ message: 'User does not exist.', $metadata: {} })
+      return {}
+    })
+    await new CognitoIdentity('pool', { send } as never).deleteUser('uuid-2')
+    expect(names(send)).toEqual([
+      ['AdminDeleteUserCommand', { UserPoolId: 'pool', Username: 'uuid-2' }],
+      ['ListUsersCommand', { UserPoolId: 'pool', Filter: 'sub = "uuid-2"', Limit: 1 }],
+      ['AdminDeleteUserCommand', { UserPoolId: 'pool', Username: 'google_123' }],
+    ])
+  })
+
+  it('is done when there is nobody to delete', async () => {
+    const send = vi.fn(async (c: { constructor: { name: string } }) => {
+      if (c.constructor.name === 'ListUsersCommand') return { Users: [] }
+      throw new UserNotFoundException({ message: 'User does not exist.', $metadata: {} })
+    })
+    await expect(new CognitoIdentity('pool', { send } as never).deleteUser('gone')).resolves.toBeUndefined()
   })
 })

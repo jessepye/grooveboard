@@ -4,21 +4,29 @@
 // Accounts are optional and for people 13 and older: creating one asks when you were
 // born (account/age.ts). Someone too young is told they can't make an account, and that
 // they can use GrooveBoard without one.
+//
+// "Continue with Google" (when the site offers it) leaves for Google and comes back to
+// /signed-in, where this dialog opens again to finish ('google'). An account Google
+// sign-in has only just made is asked when its person was born, the same question as on
+// the create form, before it is used; too young, and it is deleted.
 
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { initials } from '@grooveboard/shared'
 import type { Account } from '../account/account'
 import { oldEnough, refuseHere, refusedHere } from '../account/age'
 import { CognitoError } from '../account/cognito'
 import { useAccount } from '../account/useAccount'
+import { HOME_PATH } from '../lib/route'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
 
-export type AccountAction = 'sign-in' | 'create' | 'account'
+export type AccountAction = 'sign-in' | 'create' | 'account' | 'google'
 
 type Step =
   | { kind: 'sign-in'; note?: string }
   | { kind: 'create' }
+  | { kind: 'google' }
+  | { kind: 'birth'; email: string }
   | { kind: 'too-young' }
   | { kind: 'confirm'; destination?: string }
   | { kind: 'forgot' }
@@ -37,11 +45,20 @@ interface AccountModalProps {
   /** Your made-up name and color, shown on your account. */
   me: { name: string; color: string }
   onClose(): void
+  /** Back from Google: /signed-in's query. */
+  returnQuery?: string
 }
 
-export function AccountModal({ action, account, me, onClose }: AccountModalProps) {
+const FIRST: Record<AccountAction, () => Step> = {
+  account: () => ({ kind: 'account' }),
+  create: () => ({ kind: refusedHere() ? 'too-young' : 'create' }),
+  'sign-in': () => ({ kind: 'sign-in' }),
+  google: () => ({ kind: 'google' }),
+}
+
+export function AccountModal({ action, account, me, onClose, returnQuery = window.location.search }: AccountModalProps) {
   const state = useAccount(account)
-  const first: Step = action === 'account' ? { kind: 'account' } : action === 'create' ? { kind: refusedHere() ? 'too-young' : 'create' } : { kind: 'sign-in' }
+  const first = FIRST[action]()
   const [step, setStep] = useState<Step>(first)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -86,6 +103,51 @@ export function AccountModal({ action, account, me, onClose }: AccountModalProps
   }
   const checkPassword = () => {
     if (password.length < MIN_PASSWORD) throw new CognitoError('local', `Use a password at least ${MIN_PASSWORD} characters long.`)
+  }
+
+  const continueWithGoogle = run(() => account.continueWithGoogle())
+
+  // Back from Google: finish signing in (once, though React may run this twice).
+  const finishing = useRef(false)
+  const closed = useRef(false)
+  useEffect(() => {
+    if (step.kind !== 'google' || finishing.current) return
+    finishing.current = true
+    const home = () => window.history.replaceState(null, '', HOME_PATH)
+    account.finishGoogle(returnQuery).then(
+      r => {
+        if (r.kind === 'again') return // on the way to Google again
+        home()
+        if (r.kind === 'signed-in') return onClose()
+        if (closed.current) return account.dropNewAccount()
+        if (refusedHere()) {
+          void account.refuseNewAccount()
+          return go({ kind: 'too-young' })
+        }
+        go({ kind: 'birth', email: r.email })
+      },
+      err => {
+        home()
+        go({ kind: 'sign-in' })
+        setError(err instanceof CognitoError ? err.message : 'Something went wrong. Check your connection and try again.')
+      },
+    )
+  }) // after every render, but only does anything once (the ref)
+
+  const confirmBirth = run(async () => {
+    if (!month || !year) throw new CognitoError('local', 'Choose the month and year you were born.')
+    if (!oldEnough(Number(year), Number(month))) {
+      refuseHere()
+      await account.refuseNewAccount()
+      go({ kind: 'too-young' })
+      return
+    }
+    await account.confirmNewAccount()
+    onClose()
+  })
+  const cancelBirth = () => {
+    account.dropNewAccount()
+    onClose()
   }
 
   const signIn = run(async () => {
@@ -174,11 +236,28 @@ export function AccountModal({ action, account, me, onClose }: AccountModalProps
   const submit = (label: string, busyLabel: string) => (
     <button type="submit" className="gb-btn gb-btn-primary gb-form-submit" disabled={busy}>{busy ? busyLabel : label}</button>
   )
+  const google = account.offersGoogle && (
+    <div className="gb-google">
+      <button type="button" className="gb-google-btn" onClick={() => void continueWithGoogle()} disabled={busy}>
+        <GoogleMark />
+        Continue with Google
+      </button>
+      <p className="gb-or"><span>or with your email</span></p>
+    </div>
+  )
+  const birth = <BirthField month={month} year={year} onMonth={setMonth} onYear={setYear} />
+  const fine = (
+    <p className="gb-form-fine">
+      Your account keeps your email address, your settings and the list of boards you open, not what’s on
+      them. You can delete it at any time.
+    </p>
+  )
 
   switch (step.kind) {
     case 'sign-in':
       return (
         <Modal title="Sign in" subtitle="Your boards and settings, on any device." onClose={onClose}>
+          {google}
           <form className="gb-form" onSubmit={signIn} noValidate>
             {step.note && <p className="gb-form-info" role="status">{step.note}</p>}
             {emailField()}
@@ -193,41 +272,45 @@ export function AccountModal({ action, account, me, onClose }: AccountModalProps
         </Modal>
       )
 
-    case 'create': {
-      const thisYear = new Date().getFullYear()
+    case 'create':
       return (
         <Modal title="Create an account" subtitle="Keep your boards list and settings on every device." onClose={onClose}>
+          {google}
           <form className="gb-form" onSubmit={create} noValidate>
-            {emailField()}
+            {emailField(!account.offersGoogle)}
             <PasswordField
               label="Password" value={password} onChange={setPassword} autoComplete="new-password"
               hint={`At least ${MIN_PASSWORD} characters. A few words together are easy to remember and hard to guess.`}
             />
-            <fieldset className="gb-field gb-birth">
-              <legend>When were you born?</legend>
-              <div className="gb-birth-row">
-                <select aria-label="Month" value={month} onChange={e => setMonth(e.target.value)} required>
-                  <option value="">Month</option>
-                  {MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}
-                </select>
-                <select aria-label="Year" value={year} onChange={e => setYear(e.target.value)} required>
-                  <option value="">Year</option>
-                  {Array.from({ length: 100 }, (_, i) => thisYear - i).map(y => <option key={y} value={y}>{y}</option>)}
-                </select>
-              </div>
-              <span className="gb-field-hint">We ask everyone. It isn’t saved.</span>
-            </fieldset>
+            {birth}
             {feedback}
             {submit('Create account', 'Creating your account…')}
-            <p className="gb-form-fine">
-              Your account keeps your email address, your settings and the list of boards you open, not what’s on
-              them. You can delete it at any time.
-            </p>
+            {fine}
           </form>
           <Switch question="Already have one?" label="Sign in" onClick={() => go({ kind: 'sign-in' })} />
         </Modal>
       )
-    }
+
+    case 'google':
+      return (
+        <Modal title="Signing in" onClose={() => { closed.current = true; onClose() }}>
+          <div className="gb-form">
+            <p className="gb-form-info" role="status">Signing you in with Google…</p>
+          </div>
+        </Modal>
+      )
+
+    case 'birth':
+      return (
+        <Modal title="One more thing" subtitle={`You’re making an account with Google, as ${step.email}.`} onClose={cancelBirth}>
+          <form className="gb-form" onSubmit={confirmBirth} noValidate>
+            {birth}
+            {feedback}
+            {submit('Continue', 'Making your account…')}
+            {fine}
+          </form>
+        </Modal>
+      )
 
     case 'too-young':
       return (
@@ -275,6 +358,9 @@ export function AccountModal({ action, account, me, onClose }: AccountModalProps
             {emailField()}
             {feedback}
             {submit('Send me a code', 'Sending…')}
+            {account.offersGoogle && (
+              <p className="gb-form-fine">Made your account with Google? It has no password: use “Continue with Google” to sign in.</p>
+            )}
           </form>
           <Switch question="Remembered it?" label="Sign in" onClick={() => go({ kind: 'sign-in' })} />
         </Modal>
@@ -353,6 +439,38 @@ export function AccountModal({ action, account, me, onClose }: AccountModalProps
         </Modal>
       )
   }
+}
+
+function BirthField({ month, year, onMonth, onYear }: { month: string; year: string; onMonth(v: string): void; onYear(v: string): void }) {
+  const thisYear = new Date().getFullYear()
+  return (
+    <fieldset className="gb-field gb-birth">
+      <legend>When were you born?</legend>
+      <div className="gb-birth-row">
+        <select aria-label="Month" value={month} onChange={e => onMonth(e.target.value)} required>
+          <option value="">Month</option>
+          {MONTHS.map((m, i) => <option key={m} value={i}>{m}</option>)}
+        </select>
+        <select aria-label="Year" value={year} onChange={e => onYear(e.target.value)} required>
+          <option value="">Year</option>
+          {Array.from({ length: 100 }, (_, i) => thisYear - i).map(y => <option key={y} value={y}>{y}</option>)}
+        </select>
+      </div>
+      <span className="gb-field-hint">We ask everyone. It isn’t saved.</span>
+    </fieldset>
+  )
+}
+
+/** Google's "G", in its colors, as Google's sign-in button guidelines ask. */
+function GoogleMark() {
+  return (
+    <svg className="gb-google-mark" viewBox="0 0 48 48" width="18" height="18" aria-hidden="true">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" />
+      <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z" />
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" />
+    </svg>
+  )
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
