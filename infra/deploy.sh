@@ -40,6 +40,8 @@ params=(
   "BreakerMonthly=50"
   "ThrottleRate=500"
   "ThrottleBurst=1000"
+  "AccountThrottleRate=50"
+  "AccountThrottleBurst=100"
 )
 if [ -n "${NOTIFY_EMAIL:-}" ]; then params+=("NotifyEmail=$NOTIFY_EMAIL"); fi
 
@@ -64,9 +66,12 @@ output() {
 BUCKET=$(output SiteBucketName)
 DISTRIBUTION=$(output DistributionId)
 WS_URL=$(output RealtimeUrl)
+API_URL=$(output AccountApiUrl)
 
-echo "── Building the website (realtime service: $WS_URL)"
-VITE_WS_URL="$WS_URL" npm run build -w @grooveboard/frontend
+echo "── Building the website (realtime service: $WS_URL, accounts: $API_URL)"
+VITE_WS_URL="$WS_URL" VITE_API_URL="$API_URL" \
+  VITE_COGNITO_URL="$(output CognitoUrl)" VITE_COGNITO_CLIENT_ID="$(output UserPoolClientId)" \
+  npm run build -w @grooveboard/frontend
 
 echo "── Uploading the website"
 # File names under assets/ change with their content: cache them for a year, and keep old

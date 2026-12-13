@@ -1,14 +1,17 @@
-// The boards you opened on this device (there are no accounts), and a new-board button.
+// Your boards (opened on this device, or, signed in, your account's), and a new-board button.
 
 import { useEffect, useState } from 'react'
 import { boardTitle } from '@grooveboard/shared'
+import { useBoards } from '../account/useAccount'
 import { HOME_PATH, boardPath, inPageClick } from '../lib/route'
-import { deviceBoards, type RecentBoard } from '../lib/prefs'
+import { deviceBoards, type BoardList } from '../lib/prefs'
 import { Icon } from './Icon'
 import { timeAgo } from './constants'
 
 interface BoardsDrawerProps {
   currentId: string
+  /** The list to show: this device's, or the signed-in account's. */
+  boards?: BoardList
   onOpen(id: string): void
   onNew(): void
   /** Go to the landing page. */
@@ -16,8 +19,8 @@ interface BoardsDrawerProps {
   onClose(): void
 }
 
-export function BoardsDrawer({ currentId, onOpen, onNew, onHome, onClose }: BoardsDrawerProps) {
-  const [boards, setBoards] = useState<RecentBoard[]>(deviceBoards.list)
+export function BoardsDrawer({ currentId, boards: list = deviceBoards, onOpen, onNew, onHome, onClose }: BoardsDrawerProps) {
+  const boards = useBoards(list)
   const [search, setSearch] = useState('')
   const shown = boards.filter(b => boardTitle(b.title, b.id).toLowerCase().includes(search.trim().toLowerCase()))
 
@@ -62,7 +65,7 @@ export function BoardsDrawer({ currentId, onOpen, onNew, onHome, onClose }: Boar
         )}
 
         <div className="gb-board-list">
-          <div className="gb-label" style={{ padding: '8px 8px 6px' }}>Recent on this device</div>
+          <div className="gb-label" style={{ padding: '8px 8px 6px' }}>{list.where() === 'account' ? 'Your boards' : 'Recent on this device'}</div>
           {boards.length === 0 && <div className="gb-empty">Boards you open will be listed here.</div>}
           {boards.length > 0 && shown.length === 0 && <div className="gb-empty">No boards match “{search}”.</div>}
           {shown.map(b => (
@@ -83,10 +86,7 @@ export function BoardsDrawer({ currentId, onOpen, onNew, onHome, onClose }: Boar
                   className="gb-icon-btn"
                   aria-label={`Remove ${boardTitle(b.title, b.id)} from this list`}
                   title="Remove from this list (the board itself stays)"
-                  onClick={() => {
-                    deviceBoards.forget(b.id)
-                    setBoards(deviceBoards.list())
-                  }}
+                  onClick={() => list.forget(b.id)}
                 >
                   <Icon name="x" size={14} />
                 </button>

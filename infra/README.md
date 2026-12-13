@@ -6,10 +6,12 @@ Everything is in one CloudFormation stack, `grooveboard`, in `us-east-1`
 
 ```
 browser ── https://grooveboard.online ──▶ CloudFront ──▶ S3 (the built frontend)
-        └─ wss://ws.grooveboard.online ──▶ API Gateway (WebSocket) ──▶ Lambda "realtime" ──▶ DynamoDB
-                                                                         └─ sends changes to the board's other connections
+        ├─ wss://ws.grooveboard.online ──▶ API Gateway (WebSocket) ──▶ Lambda "realtime" ──▶ DynamoDB
+        │                                                                └─ sends changes to the board's other connections
+        ├─ Cognito (sign-up, sign-in, codes by email)
+        └─ https://api.grooveboard.online ──▶ API Gateway (HTTP, checks the Cognito token) ──▶ Lambda "account" ──▶ DynamoDB
 DynamoDB TTL (30 days) ──▶ stream ──▶ Lambda "cleanup" (deletes expired boards)
-every 5 minutes ──▶ Lambda "breaker" (prices the usage; switches the realtime service off when over budget)
+every 5 minutes ──▶ Lambda "breaker" (prices the usage; switches the realtime service and accounts API off when over budget)
 ```
 
 Nothing runs while nobody uses it: the bill follows use (see "What it costs").
@@ -47,7 +49,8 @@ Nothing runs while nobody uses it: the bill follows use (see "What it costs").
    - `NOTIFY_EMAIL` (optional): where the cost breaker writes when it switches off or on.
 
 3. **Check the domain's DNS is free.** The stack creates the records for `grooveboard.online`,
-   `www.grooveboard.online` and `ws.grooveboard.online` in the Route 53 hosted zone. If one
+   `www.grooveboard.online`, `ws.grooveboard.online` and `api.grooveboard.online` in the
+   Route 53 hosted zone. If one
    of them already exists (an old Netlify or relay record), the deploy stops with "already
    exists": delete that record first.
 
@@ -78,17 +81,46 @@ Nothing runs while nobody uses it: the bill follows use (see "What it costs").
 To deploy from your own computer instead: `npm ci && ./infra/deploy.sh`, signed in to AWS,
 with Node 26, the AWS CLI and the SAM CLI.
 
+## Accounts
+
+Optional accounts (design: `docs/architecture.md`, "Accounts") are a Cognito user pool and
+the accounts API at `https://api.grooveboard.online`: an API Gateway HTTP API that checks
+the Cognito token, then one Lambda function that keeps each account's boards list and
+settings in the boards' DynamoDB table. Their stack outputs are `UserPoolId`,
+`UserPoolClientId`, `CognitoUrl` and `AccountApiUrl`; `deploy.sh` builds the website with them.
+
+- **The user pool is never deleted with the stack.** It has deletion protection and is kept
+  (Retain) if the stack is deleted or the pool would be replaced, since it holds people's
+  accounts. Some changes to a user pool's settings replace it: read the change set first.
+  To find someone (to help them, or because they asked to be removed): Cognito → User pools
+  → `grooveboard-users` → Users, by email. Deleting a user there leaves their boards list in
+  the table (keyed by the user's `sub`); "Delete account" in the app removes both.
+- **Email:** Cognito sends the codes itself, from `no-reply@verificationemail.com`, and allows
+  about **50 emails a day** for the whole pool. Past that, sign-ups and password resets say
+  "GrooveBoard can't send any more emails today" until the next day. Some school email systems may also filter
+  that sender. To lift both: verify `grooveboard.online` in SES, ask AWS to move SES out of
+  its sandbox, then set the pool's `EmailConfiguration` to `DEVELOPER` with `SourceArn` (the
+  SES identity) and `From` (for example `GrooveBoard <hello@grooveboard.online>`).
+- **Limits:** the accounts API's stage allows 50 requests a second (bursts of 100;
+  `AccountThrottleRate` and `AccountThrottleBurst` in `deploy.sh`). Cognito has its own
+  per-account quotas, and locks an account out for a while after repeated wrong passwords.
+- **Logs:** `/aws/lambda/grooveboard-AccountFunction-…` (14 days). Refused requests are
+  logged with a reason, without board ids; the function never sees an email address.
+
 ## The cost breaker
 
 Anyone can open a board, so someone could run up the bill. The breaker (`backend/src/breaker/`)
 runs every 5 minutes, prices the last hour's and day's usage from CloudWatch (API Gateway
-messages and connections, Lambda, DynamoDB, CloudFront), and **switches the realtime service
-off** when the estimate passes **$3 in an hour** or **$10 in a day**. An AWS Budget does the
+messages, connections and accounts API requests, Lambda, DynamoDB, CloudFront), and
+**switches the realtime service and the accounts API off** when the estimate passes
+**$3 in an hour** or **$10 in a day**. An AWS Budget does the
 same when the month's actual bill for resources tagged `project=grooveboard` passes **$50**.
 The limits are in `deploy.sh`.
 
-"Off" means the WebSocket stage's throttling is 0 and the realtime function can't run. The
-website stays up and shows "Offline"; boards are kept. While tripped, every check switches
+"Off" means the WebSocket stage's throttling is 0 and the realtime function can't run, and
+the accounts API's stage is throttled to 0 as well. The website stays up and shows
+"Offline"; boards are kept. Signing in still works (Cognito isn't switched), but boards
+lists and settings stay as each device last had them until it's back on. While tripped, every check switches
 it off again, in case something switched it back on.
 
 Switch it from a phone: Actions → **AWS breaker** → Run workflow → `status`, `off` or `on`.
@@ -115,6 +147,7 @@ the other people on a board ($1 per million).
 | Five people drawing for an hour | $0.30–0.50 |
 | A class of 25 drawing for an hour | $1.00–1.50 |
 | Storage | ~$0.25 a GB-month; a busy board is under 1 MB |
+| Accounts | Cognito: free for the first 10,000 people signing in a month (Lite tier). The accounts API: a few requests each time someone opens the landing page or a board, at $1 per million |
 
 The browser keeps the copies down: cursors and ink-being-drawn are paced so a whole room
 sends about 40 copies a second of each, and switch off in big rooms (cursors past 9 people,
@@ -126,7 +159,7 @@ per board, the stage throttle (500 messages a second in all), and then the break
 
 | Where | What |
 |---|---|
-| `deploy.sh` | breaker limits, stage throttle, kill switch, domain |
+| `deploy.sh` | breaker limits, stage throttles (realtime and accounts), kill switch, domain |
 | `shared/src/limits.ts` | board and message limits, retention days, rate limit (shared by browser and service) |
 | `template.yaml` `RealtimeFunction` | memory (keep the breaker's `REALTIME_MEMORY_MB` in step) |
 | `frontend/src/realtime/session.ts` | `ROOM_COPIES_PER_SECOND` and the pacing |
@@ -137,5 +170,9 @@ per board, the stage throttle (500 messages a second in all), and then the break
   Refused connections and messages are logged with a reason, never with an IP address.
 - **The site says "Offline" for everyone:** the breaker may have tripped (Actions → AWS
   breaker → `status`), or `RealtimeDisabled` is `1`.
+- **"Some changes aren't saved to your account yet" while online:** the breaker may have
+  tripped (the accounts API is off with it).
+- **"GrooveBoard can't send any more emails today":** Cognito's ~50 emails a day are used
+  up ("Accounts" above).
 - **Deploy fails at the certificate:** the hosted zone's name servers must be the ones the
   domain registrar lists (Route 53 → Hosted zones → NS record vs. Registered domains).

@@ -9,6 +9,7 @@ const functions = {
   realtime: 'src/realtime/lambda.ts',
   cleanup: 'src/cleanup/lambda.ts',
   breaker: 'src/breaker/lambda.ts',
+  account: 'src/account/lambda.ts',
 }
 
 await rm('dist', { recursive: true, force: true })

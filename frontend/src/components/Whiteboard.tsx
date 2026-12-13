@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, pageItems, type Background } from '@grooveboard/shared'
 import { DEFAULT_SETTINGS, STICKY_COLORS, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
 import { Pointers } from '../lib/pointers'
-import { rememberBoard, type Prefs } from '../lib/prefs'
+import { deviceBoards, type BoardList, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
 import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { BoardsDrawer } from './BoardsDrawer'
@@ -29,6 +29,8 @@ interface WhiteboardProps {
   snapshot: SessionSnapshot
   prefs: Prefs
   onPrefs(prefs: Prefs): void
+  /** Your boards: this device's, or the signed-in account's. */
+  boards?: BoardList
   onOpenBoard(id: string): void
   onNewBoard(): void
   /** Back to the landing page. */
@@ -74,7 +76,7 @@ function loadToolSettings(): ToolSettings {
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
 
-export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenBoard, onNewBoard, onHome }: WhiteboardProps) {
+export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards = deviceBoards, onOpenBoard, onNewBoard, onHome }: WhiteboardProps) {
   const [toolSettings, setSettings] = useState(loadToolSettings)
   // Shape snapping is a setting of yours (Settings), not of the toolbar.
   const settings = { ...toolSettings, snapShapes: prefs.snapShapes }
@@ -101,10 +103,10 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
     }
   }, [toolSettings])
 
-  // Remember this board in the drawer, with its current title.
+  // Remember this board in your boards list, with its current title.
   useEffect(() => {
-    if (status === 'live') rememberBoard({ id: boardId, title: board.meta.title, openedAt: Date.now() })
-  }, [boardId, status, board.meta.title])
+    if (status === 'live') boards.remember({ id: boardId, title: board.meta.title, openedAt: Date.now() })
+  }, [boards, boardId, status, board.meta.title])
 
   useEffect(() => {
     document.title = `${boardTitle(board.meta.title, boardId)} · GrooveBoard`
@@ -296,6 +298,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
       {panel === 'boards' && (
         <BoardsDrawer
           currentId={boardId}
+          boards={boards}
           onOpen={id => {
             setPanel(null)
             if (id !== boardId) onOpenBoard(id)

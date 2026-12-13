@@ -8,6 +8,9 @@
 //   C#<connection>   C                  a connection: its board, IP hash, rate-limit window
 //   IP#<hash>        C#<connection>     counts connections per IP address
 //
+// Accounts keep their settings and boards lists in the same table, under U#<user>
+// (accounts.ts).
+//
 // Items have no expiry of their own. When a board's settings item expires (DynamoDB's
 // TTL deletes it), the cleanup function sees that in the table's stream and deletes the
 // rest of the board (cleanup/lambda.ts). Connection items expire on their own, in case

@@ -24,6 +24,9 @@ class FakeAws implements BreakerAws {
     if (this.failing.has('throttle')) throw new Error('AccessDenied for arn:aws:apigateway:us-east-1:123456789012:/apis/x')
     this.calls.push(`throttle ${on ? 'on' : 'off'}`)
   }
+  async setAccountThrottle(on: boolean) {
+    this.calls.push(`accounts ${on ? 'on' : 'off'}`)
+  }
   async setConcurrency(fn: string, n: number | null) {
     this.calls.push(`concurrency ${fn} ${n}`)
   }
@@ -45,6 +48,14 @@ describe('estimate', () => {
     expect(e.total).toBeCloseTo(1, 2)
     const lambda = estimate({ runs: 1e6, ms: 1e6 * 50 }, config)
     expect(lambda.lambda).toBeGreaterThan(0.2)
+  })
+})
+
+describe('estimate, with the accounts API', () => {
+  it('prices its requests and its function', () => {
+    const e = estimate({ accountRequests: 1e6 }, config)
+    expect(e.api).toBeCloseTo(PRICES.httpRequest * 1e6, 4)
+    expect(estimate({ accountRuns: 1e6, accountMs: 1e6 * 50 }, { ...config, accountMemoryMb: 256 }).lambda).toBeGreaterThan(0.2)
   })
 })
 
@@ -118,6 +129,16 @@ describe('the cost breaker', () => {
     const r = await breaker().handle({ action: 'off' })
     expect(aws.calls).toEqual(['concurrency rt-fn 0'])
     expect(r).toMatchObject({ tripped: true, failed: [expect.stringContaining('AccessDenied')] })
+  })
+
+  it('switches the accounts API off and on with the rest, when there is one', async () => {
+    const withAccounts = () => createBreaker({ aws, config: { ...config, accountApiId: 'acc1', accountFunction: 'acc-fn' }, now: () => NOW })
+    aws.usage.accountRequests = [{ t: NOW - 60_000, sum: 2e6 }] // about $2 of requests
+    expect(await withAccounts().handle({ action: 'check' })).toMatchObject({ tripped: true })
+    expect(aws.calls).toEqual(['throttle off', 'concurrency rt-fn 0', 'accounts off'])
+    aws.calls = []
+    await withAccounts().handle({ action: 'on' })
+    expect(aws.calls).toEqual(['throttle on', 'concurrency rt-fn null', 'accounts on'])
   })
 
   it('refuses unknown actions', async () => {
