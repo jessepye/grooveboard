@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { Toolbar } from './Toolbar'
@@ -67,12 +67,83 @@ describe('Toolbar', () => {
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ sizes: expect.objectContaining({ pen: 12 }) }))
   })
 
-  it('shows the eraser modes when the eraser is picked', async () => {
+  it('picks a tool as it is, without opening its menu, and opens it on a second tap', async () => {
     const spy = vi.fn()
     render(<Harness spy={spy} />)
-    await userEvent.click(screen.getByRole('button', { name: /eraser/i }))
-    await userEvent.click(screen.getByRole('button', { name: /whole stroke/i }))
+    await userEvent.click(screen.getByRole('button', { name: /^eraser/i }))
     expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'eraser', eraserMode: 'stroke' }))
+    expect(screen.queryByRole('dialog', { name: /eraser options/i })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^eraser/i }))
+    await userEvent.click(screen.getByRole('button', { name: /pixel eraser/i }))
+    expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'eraser', eraserMode: 'pixel' }))
+    // Back to the pen: no color menu either.
+    await userEvent.click(screen.getByRole('button', { name: /^pen/i }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  describe('press and hold', () => {
+    const press = (el: Element, init: { clientX?: number; clientY?: number; button?: number } = {}) =>
+      fireEvent.pointerDown(el, { button: 0, clientX: 10, clientY: 10, pointerId: 1, ...init })
+    const release = (el: Element) => {
+      fireEvent.pointerUp(el, { button: 0, clientX: 10, clientY: 10, pointerId: 1 })
+      fireEvent.click(el)
+    }
+
+    it('picks a tool with its menu open, and letting go keeps it open', () => {
+      vi.useFakeTimers()
+      try {
+        const spy = vi.fn()
+        render(<Harness spy={spy} />)
+        const highlighter = screen.getByRole('button', { name: /^highlighter/i })
+        press(highlighter)
+        act(() => void vi.advanceTimersByTime(300))
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        act(() => void vi.advanceTimersByTime(200))
+        expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'highlighter' }))
+        expect(screen.getByRole('dialog', { name: /highlighter options/i })).toBeInTheDocument()
+        release(highlighter)
+        expect(screen.getByRole('dialog', { name: /highlighter options/i })).toBeInTheDocument()
+        // The next tap is a tap again: it closes the menu.
+        press(highlighter)
+        release(highlighter)
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('is no hold if the finger moves away (scrolling the toolbar) or lets go first', () => {
+      vi.useFakeTimers()
+      try {
+        const spy = vi.fn()
+        render(<Harness spy={spy} />)
+        const eraser = screen.getByRole('button', { name: /^eraser/i })
+        press(eraser)
+        fireEvent.pointerMove(eraser, { clientX: 40, clientY: 10, pointerId: 1 })
+        act(() => void vi.advanceTimersByTime(1000))
+        expect(spy).not.toHaveBeenCalled()
+        press(eraser)
+        release(eraser)
+        act(() => void vi.advanceTimersByTime(1000))
+        expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'eraser' }))
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('opens a tool\'s menu on a right click, with no browser menu', () => {
+      const spy = vi.fn()
+      render(<Harness spy={spy} />)
+      const sticky = screen.getByRole('button', { name: /^sticky note/i })
+      // fireEvent returns false when the default (the browser's menu) was prevented.
+      expect(fireEvent.contextMenu(sticky)).toBe(false)
+      expect(spy).toHaveBeenLastCalledWith(expect.objectContaining({ tool: 'sticky' }))
+      expect(screen.getByRole('dialog', { name: /sticky note options/i })).toBeInTheDocument()
+      // On the tool in hand too, and it stays open.
+      fireEvent.contextMenu(sticky)
+      expect(screen.getByRole('dialog', { name: /sticky note options/i })).toBeInTheDocument()
+    })
   })
 
   it('chooses a shape', async () => {

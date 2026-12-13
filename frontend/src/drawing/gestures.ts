@@ -38,7 +38,7 @@ export interface ToolSettings {
 
 export const DEFAULT_SETTINGS: ToolSettings = {
   tool: 'pen',
-  eraserMode: 'pixel',
+  eraserMode: 'stroke',
   shape: 'rect',
   shapeFill: false,
   snapShapes: false,

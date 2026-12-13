@@ -5,7 +5,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { LIMITS, STAMP_KINDS, boardTitle, defaultBoardTitle, pageItems, type Background } from '@grooveboard/shared'
-import { DEFAULT_SETTINGS, STICKY_COLORS, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
+import { DEFAULT_SETTINGS, STICKY_COLORS, type EraserMode, type SizeTool, type Tool, type ToolSettings } from '../drawing/gestures'
 import { Pointers } from '../lib/pointers'
 import { deviceBoards, type BoardList, type Prefs } from '../lib/prefs'
 import { boardUrl } from '../lib/route'
@@ -51,16 +51,26 @@ function loadSizes(saved: Partial<Record<SizeTool, unknown>> = {}): Record<SizeT
   return sizes
 }
 
+/** The tool settings as saved: the eraser's kind is saved as `eraser`. It used to be
+ *  `eraserMode`, saved as 'pixel' (the default then) from the first visit on: a saved
+ *  'pixel' can't be told from never choosing, so it gives way to the new default, whole
+ *  strokes, as does a saved 'stroke'. An `eraser` was picked since, and stays. */
+type SavedToolSettings = Partial<Omit<ToolSettings, 'eraserMode'>> & { eraser?: unknown; eraserMode?: unknown }
+
+const isEraserMode = (v: unknown): v is EraserMode => v === 'pixel' || v === 'stroke'
+
 /** Your colors, sizes and choices per tool, as you left them; but a board always opens
  *  with the pen in hand, whatever tool you last used. */
 function loadToolSettings(): ToolSettings {
   try {
-    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<ToolSettings> | null
+    const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as SavedToolSettings | null
     if (saved && typeof saved === 'object') {
+      const { eraser, eraserMode: _old, ...rest } = saved
       return {
         ...DEFAULT_SETTINGS,
-        ...saved,
+        ...rest,
         tool: DEFAULT_SETTINGS.tool,
+        eraserMode: isEraserMode(eraser) ? eraser : DEFAULT_SETTINGS.eraserMode,
         colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors },
         stickyColor: STICKY_COLORS.some(c => c.value === saved.stickyColor) ? saved.stickyColor! : DEFAULT_SETTINGS.stickyColor,
         stamp: STAMP_KINDS.includes(saved.stamp!) ? saved.stamp! : DEFAULT_SETTINGS.stamp,
@@ -98,8 +108,9 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
 
   useEffect(() => {
     try {
-      const { tool: _tool, ...kept } = toolSettings
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(kept))
+      const { tool: _tool, eraserMode, ...kept } = toolSettings
+      const saved: SavedToolSettings = { ...kept, eraser: eraserMode }
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(saved))
     } catch {
       // ignore
     }

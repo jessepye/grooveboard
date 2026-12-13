@@ -24,8 +24,9 @@ export function HelpModal({ onClose }: HelpModalProps) {
           <h3>Drawing tips</h3>
           <ul>
             <li><b>Neat shapes with the pen:</b> turn on <b>Snap pen drawings to shapes</b> in Settings. Then draw a rough line, circle or box and hold the pen still at the end: it snaps into a clean shape.</li>
-            <li>Tap the <b>shape</b> tool again to pick a shape and turn on <b>Fill</b> for solid rectangles and circles. Hold <kbd>Shift</kbd> for squares, circles and straight 45° lines.</li>
-            <li>Tap a tool again to change its color and size.</li>
+            <li>Tap a tool to use it as it is. To change its color and size, tap it again, or press and hold it (right-click with a mouse).</li>
+            <li>In the <b>shape</b> tool’s options, pick a shape and turn on <b>Fill</b> for solid rectangles and circles. Hold <kbd>Shift</kbd> for squares, circles and straight 45° lines.</li>
+            <li>The <b>eraser</b> takes away whole lines you touch. To rub out just a bit, pick <b>Pixel eraser</b> in its options.</li>
           </ul>
         </section>
         <section>

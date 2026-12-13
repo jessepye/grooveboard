@@ -1,5 +1,7 @@
 // The floating tool dock (from the prototype's Toolbar): tools, a color/size picker
 // for the drawing tools, eraser modes, shapes, stamps, and a two-tap "clear page".
+// A tap picks a tool, as it is; a tap on the tool in hand opens its menu, and so does
+// pressing and holding any tool (or a right click), which picks it too.
 
 import { useEffect, useRef, useState } from 'react'
 import type { ShapeKind, StampKind } from '@grooveboard/shared'
@@ -25,6 +27,10 @@ const STAMPS: { id: StampKind; label: string }[] = [
   { id: 'arrow', label: 'Arrow' },
 ]
 
+/** How long a press on a tool opens its menu, and how far the finger may wander meanwhile. */
+const HOLD_MS = 450
+const HOLD_SLOP = 10
+
 const isColorTool = (t: Tool): t is ColorTool => t === 'pen' || t === 'highlighter' || t === 'shape' || t === 'text' || t === 'stamp'
 const hasPopover = (t: Tool) => isColorTool(t) || t === 'eraser' || t === 'sticky'
 
@@ -39,7 +45,13 @@ export function Toolbar({ settings, onChange, position, onClearPage }: ToolbarPr
   const [open, setOpen] = useState<Tool | null>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
+  // A press on a tool that may become a hold, and whether one just did: the click that
+  // ends a hold mustn't close the menu it opened.
+  const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null)
+  const held = useRef(false)
   const { tool } = settings
+
+  useEffect(() => () => clearTimeout(press.current?.timer), [])
 
   useEffect(() => {
     if (!confirmClear) return
@@ -62,13 +74,29 @@ export function Toolbar({ settings, onChange, position, onClearPage }: ToolbarPr
     }
   }, [open])
 
+  // A tap: picks the tool as it is, or opens (or closes) the menu of the tool in hand.
   const pick = (id: Tool) => {
+    if (held.current) {
+      held.current = false
+      return
+    }
     if (id === tool) {
       if (hasPopover(id)) setOpen(o => (o === id ? null : id))
       return
     }
     onChange({ ...settings, tool: id })
-    setOpen(id === 'eraser' ? 'eraser' : null)
+    setOpen(null)
+  }
+
+  // A hold or a right click: picks the tool with its menu open.
+  const pickWithMenu = (id: Tool) => {
+    if (id !== tool) onChange({ ...settings, tool: id })
+    setOpen(hasPopover(id) ? id : null)
+  }
+
+  const endPress = () => {
+    clearTimeout(press.current?.timer)
+    press.current = null
   }
 
   return (
@@ -84,10 +112,35 @@ export function Toolbar({ settings, onChange, position, onClearPage }: ToolbarPr
                 className="gb-tool"
                 aria-pressed={active}
                 aria-label={t.label}
-                title={`${t.label} (${t.key})`}
+                title={`${t.label} (${t.key})${hasPopover(t.id) ? ': hold for options' : ''}`}
                 aria-haspopup={hasPopover(t.id) ? 'true' : undefined}
                 aria-expanded={hasPopover(t.id) ? open === t.id : undefined}
                 onClick={() => pick(t.id)}
+                onPointerDown={e => {
+                  held.current = false
+                  endPress()
+                  if (e.button !== 0) return
+                  const timer = setTimeout(() => {
+                    press.current = null
+                    held.current = true
+                    pickWithMenu(t.id)
+                  }, HOLD_MS)
+                  press.current = { timer, x: e.clientX, y: e.clientY }
+                }}
+                // Moving off (as when scrolling the toolbar on a phone) isn't a hold.
+                onPointerMove={e => {
+                  const p = press.current
+                  if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > HOLD_SLOP) endPress()
+                }}
+                onPointerUp={endPress}
+                onPointerCancel={endPress}
+                onContextMenu={e => {
+                  // A right click, or a long press where the browser makes it one.
+                  e.preventDefault()
+                  if (press.current) held.current = true
+                  endPress()
+                  pickWithMenu(t.id)
+                }}
               >
                 <Icon name={t.id} size={22} />
                 {isColorTool(t.id) && <span className="gb-tool-color" style={{ background: settings.colors[t.id] }} />}
