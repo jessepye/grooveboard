@@ -10,11 +10,11 @@ import type { Prefs } from '../lib/prefs'
 import { useSessionSnapshot } from '../realtime/useBoardSession'
 
 const BOARD = '6f1c2a4e-8b3d-4c5e-9f70-112233445566'
-const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbar: 'left', showCursors: true, snapShapes: false }
+const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbarSide: 'left', showCursors: true, snapShapes: false }
 
-function Harness({ session, onHome = () => {} }: { session: BoardSession; onHome?: () => void }) {
+function Harness({ session, onHome = () => {}, initialPrefs = PREFS }: { session: BoardSession; onHome?: () => void; initialPrefs?: Prefs }) {
   const snapshot = useSessionSnapshot(session)
-  const [prefs, setPrefs] = useState(PREFS)
+  const [prefs, setPrefs] = useState(initialPrefs)
   return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} onHome={onHome} />
 }
 
@@ -29,6 +29,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.useRealTimers()
+  vi.restoreAllMocks()
   session.stop()
 })
 
@@ -169,6 +170,51 @@ describe('Whiteboard', () => {
     fireEvent.click(fit)
     expect(fit).toHaveAttribute('aria-pressed', 'true')
     expect(Number((slider as HTMLInputElement).value)).toBeCloseTo(min)
+  })
+
+  it('puts the toolbar where the page gets the most room, and moves it when the screen turns', async () => {
+    // jsdom lays nothing out: give the board a screen, and the bars and toolbar their
+    // sizes as Chromium draws them (the toolbar 483×58, either way round).
+    let screenSize = { width: 768, height: 1024 } // an iPad, upright
+    const rect = (left: number, top: number, right: number, bottom: number) =>
+      ({ left, top, right, bottom, x: left, y: top, width: right - left, height: bottom - top, toJSON() {} }) as DOMRect
+    const layOut = Element.prototype.getBoundingClientRect
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const { width, height } = screenSize
+      if (this.classList.contains('gb-canvas-wrap')) return rect(0, 0, width, height)
+      if (this.classList.contains('gb-topbar')) return rect(12, 12, width - 12, 50)
+      if (this.classList.contains('gb-pagenav') || this.classList.contains('gb-zoom')) return rect(12, height - 60, 200, height - 20)
+      return layOut.call(this)
+    })
+    const toolbarSize = (el: Element, across: boolean) =>
+      !el.classList.contains('gb-toolbar') ? 0 : el.classList.contains('left') === across ? 58 : 483
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(function (this: HTMLElement) { return toolbarSize(this, true) })
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (this: HTMLElement) { return toolbarSize(this, false) })
+    vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockImplementation(function (this: Element) { return toolbarSize(this, true) })
+    vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockImplementation(function (this: Element) { return toolbarSize(this, false) })
+    const turn = (width: number, height: number) => {
+      screenSize = { width, height }
+      act(() => void window.dispatchEvent(new Event('resize')))
+    }
+    const toolbar = () => screen.getByRole('toolbar', { name: 'Tools' })
+
+    render(<Harness session={session} initialPrefs={{ ...PREFS, toolbarSide: 'auto' }} />)
+    expect(toolbar()).toHaveClass('bottom')
+    expect(toolbar()).toHaveAttribute('aria-orientation', 'horizontal')
+    turn(1024, 768)
+    expect(toolbar()).toHaveClass('left')
+    turn(768, 1024)
+    expect(toolbar()).toHaveClass('bottom')
+
+    // A side picked in Settings stays, whichever way the screen is turned.
+    await userEvent.click(screen.getByRole('button', { name: /settings/i }))
+    await userEvent.click(screen.getByRole('radio', { name: 'right' }))
+    expect(toolbar()).toHaveClass('right')
+    turn(1024, 768)
+    expect(toolbar()).toHaveClass('right')
+    // Back to auto: it goes where it fits best right away.
+    await userEvent.click(screen.getByRole('radio', { name: 'auto' }))
+    expect(toolbar()).toHaveClass('left')
   })
 
   it('pinches to zoom in, and drops the stroke the first finger started', () => {

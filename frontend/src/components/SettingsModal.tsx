@@ -1,7 +1,7 @@
 // Settings: your made-up name, this browser's look and drawing help, and the board's paper.
 
 import { BACKGROUNDS, initials, randomIdentity, type Background } from '@grooveboard/shared'
-import { THEMES, TOOLBAR_POSITIONS, type Prefs } from '../lib/prefs'
+import { THEMES, TOOLBAR_SETTINGS, type Prefs } from '../lib/prefs'
 import { Icon } from './Icon'
 import { Modal } from './Modal'
 
@@ -56,9 +56,10 @@ export function SettingsModal({ prefs, onPrefs, background, onBackground, onClos
 
       <section className="gb-settings-section">
         <div className="gb-label" id="gb-toolbar-label">Toolbar</div>
-        <div className="gb-segmented" role="radiogroup" aria-labelledby="gb-toolbar-label">
-          {TOOLBAR_POSITIONS.map(p => (
-            <button key={p} role="radio" aria-checked={prefs.toolbar === p} onClick={() => onPrefs({ ...prefs, toolbar: p })}>{p}</button>
+        <div className="gb-choice-desc" id="gb-toolbar-desc">Auto puts it where the page gets the most room, and moves it when you turn your screen.</div>
+        <div className="gb-segmented" role="radiogroup" aria-labelledby="gb-toolbar-label" aria-describedby="gb-toolbar-desc">
+          {TOOLBAR_SETTINGS.map(p => (
+            <button key={p} role="radio" aria-checked={prefs.toolbarSide === p} onClick={() => onPrefs({ ...prefs, toolbarSide: p })}>{p}</button>
           ))}
         </div>
       </section>

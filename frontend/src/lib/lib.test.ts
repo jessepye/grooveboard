@@ -61,8 +61,28 @@ describe('prefs', () => {
 
   it('saves settings', () => {
     expect(loadPrefs().snapShapes).toBe(false) // off until turned on
-    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbar: 'bottom', snapShapes: true })
-    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbar: 'bottom', snapShapes: true })
+    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbarSide: 'left', snapShapes: true })
+    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbarSide: 'left', snapShapes: true })
+  })
+
+  it('puts the toolbar where it fits best until you pick a side', () => {
+    expect(loadPrefs().toolbarSide).toBe('auto')
+    savePrefs({ ...loadPrefs(), toolbarSide: 'right' })
+    expect(loadPrefs().toolbarSide).toBe('right')
+    savePrefs({ ...loadPrefs(), toolbarSide: 'auto' })
+    expect(loadPrefs().toolbarSide).toBe('auto')
+  })
+
+  it('keeps a side picked before "auto" existed, but not the old default', () => {
+    // The old setting was saved as 'left' from the first visit, picked or not.
+    const old = (toolbar: string) => localStorage.setItem('grooveboard:prefs', JSON.stringify({ name: 'Happy Otter', color: '#F25B3A', toolbar }))
+    old('left')
+    expect(loadPrefs().toolbarSide).toBe('auto')
+    old('bottom')
+    expect(loadPrefs().toolbarSide).toBe('bottom')
+    expect(JSON.parse(localStorage.getItem('grooveboard:prefs')!)).not.toHaveProperty('toolbar')
+    old('sideways')
+    expect(loadPrefs().toolbarSide).toBe('auto')
   })
 
   it('survives garbage in storage', () => {

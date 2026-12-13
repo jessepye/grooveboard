@@ -347,6 +347,7 @@ button:disabled { cursor: default; }
 
 .gb-settings-section { margin-top: 18px; }
 .gb-settings-section .gb-label { margin-bottom: 8px; }
+.gb-settings-section .gb-label + .gb-choice-desc { margin: -4px 0 10px; }
 .gb-segmented { display: flex; flex-wrap: wrap; gap: 6px; }
 .gb-segmented button { height: 32px; padding: 0 12px; border: var(--gb-stroke); border-radius: 8px; background: transparent; font-size: 13px; font-weight: 600; text-transform: capitalize; }
 .gb-segmented button[aria-checked="true"] { border: 1.5px solid var(--gb-ink); background: var(--gb-bg-deep); }
@@ -494,11 +495,15 @@ button:disabled { cursor: default; }
   .gb-hide-small { display: none !important; }
   .gb-avatars .gb-avatar:nth-child(n+3) { display: none; }
   .gb-shortcuts { grid-template-columns: 1fr; }
-  .gb-toolbar.bottom { max-width: calc(100vw - 16px); overflow-x: auto; }
   .gb-pagenav { max-width: calc(100vw - 210px); left: calc(12px + var(--gb-safe-left)); transform: none; }
   .gb-zoom button { min-width: 44px; padding: 0 8px; }
   .gb-zoom input[type="range"] { width: 90px; }
   .gb-zoom svg { display: none; }
+}
+/* Narrower than the whole toolbar (about 483px), it scrolls sideways along the bottom.
+   Scrolling cuts off its menus, so it scrolls only when it has to. */
+@media (max-width: 499px) {
+  .gb-toolbar.bottom { max-width: calc(100vw - 16px); overflow-x: auto; }
 }
 /* A phone can't fit the whole top bar in one row: home, boards and the title take the
    first, the tools the second. What sits under the bar moves down with it. */

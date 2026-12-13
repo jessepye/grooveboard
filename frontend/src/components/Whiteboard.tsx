@@ -20,6 +20,7 @@ import { SettingsModal } from './SettingsModal'
 import { ShareModal } from './ShareModal'
 import { Toolbar } from './Toolbar'
 import { TopBar } from './TopBar'
+import { useToolbarSide } from './useToolbarSide'
 import { useZoom } from './useZoom'
 
 interface WhiteboardProps {
@@ -85,7 +86,8 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
   const { board, status } = snapshot
   const pages = Math.max(1, board.meta.pages)
   const page = Math.min(pageWanted, pages - 1)
-  const zoom = useZoom(wrapRef, prefs.toolbar, pointers)
+  const toolbarSide = useToolbarSide(wrapRef, prefs.toolbarSide)
+  const zoom = useZoom(wrapRef, toolbarSide, pointers)
   const { scale, padding } = zoom
 
   useEffect(() => {
@@ -254,7 +256,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
           if (next.tool !== settings.tool) setSelection([])
           setSettings(next)
         }}
-        position={prefs.toolbar}
+        position={toolbarSide}
         onClearPage={() => {
           session.clear(page)
           setSelection([])

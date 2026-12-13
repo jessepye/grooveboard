@@ -10,9 +10,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import type { Pointers } from '../lib/pointers'
 import type { ToolbarPosition } from '../lib/prefs'
-import { anchorScroll, clampZoom, fitScale, floatingInsets, panPadding, pinchZoom, type Insets } from '../lib/zoom'
+import { GAP, anchorScroll, clampZoom, fitScale, floatingInsets, panPadding, pinchZoom, type Insets } from '../lib/zoom'
 
-const GAP = 12
 const SNAP = 0.005
 
 interface Point { x: number; y: number }

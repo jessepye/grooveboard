@@ -8,12 +8,16 @@ export type Theme = 'sunny' | 'ocean' | 'grape' | 'mint'
 export type ToolbarPosition = 'left' | 'right' | 'top' | 'bottom'
 export const THEMES: Theme[] = ['sunny', 'ocean', 'grape', 'mint']
 export const TOOLBAR_POSITIONS: ToolbarPosition[] = ['left', 'bottom', 'right', 'top']
+/** Where you want the toolbar: 'auto' puts it on the side that leaves the page the most
+ * room, and moves it when the screen turns. */
+export type ToolbarSetting = 'auto' | ToolbarPosition
+export const TOOLBAR_SETTINGS: ToolbarSetting[] = ['auto', ...TOOLBAR_POSITIONS]
 
 export interface Prefs {
   name: string
   color: string
   theme: Theme
-  toolbar: ToolbarPosition
+  toolbarSide: ToolbarSetting
   showCursors: boolean
   /** Pen strokes held still at the end snap to neat shapes. Off unless turned on. */
   snapShapes: boolean
@@ -37,6 +41,15 @@ function read(key: string): unknown {
   }
 }
 
+/** The toolbar setting, from saved prefs. It used to be `toolbar`, a side, saved as 'left'
+ * from the first visit on: a saved 'left' can't be told from never choosing, so it
+ * becomes 'auto'. The other sides were picked by hand, and stay. */
+function toolbarSetting(raw: { toolbarSide?: unknown; toolbar?: unknown }): ToolbarSetting {
+  if (TOOLBAR_SETTINGS.includes(raw.toolbarSide as ToolbarSetting)) return raw.toolbarSide as ToolbarSetting
+  if (raw.toolbar !== 'left' && TOOLBAR_POSITIONS.includes(raw.toolbar as ToolbarPosition)) return raw.toolbar as ToolbarPosition
+  return 'auto'
+}
+
 function write(key: string, value: unknown) {
   try {
     localStorage.setItem(key, JSON.stringify(value))
@@ -46,7 +59,7 @@ function write(key: string, value: unknown) {
 }
 
 export function loadPrefs(): Prefs {
-  const raw = (read(PREFS_KEY) ?? {}) as Partial<Record<keyof Prefs, unknown>>
+  const raw = (read(PREFS_KEY) ?? {}) as Partial<Record<keyof Prefs | 'toolbar', unknown>>
   let { name, color } = raw
   if (!isFriendlyName(name) || !isPeerColor(color)) {
     ;({ name, color } = randomIdentity())
@@ -55,7 +68,7 @@ export function loadPrefs(): Prefs {
     name: name as string,
     color: color as string,
     theme: THEMES.includes(raw.theme as Theme) ? (raw.theme as Theme) : 'sunny',
-    toolbar: TOOLBAR_POSITIONS.includes(raw.toolbar as ToolbarPosition) ? (raw.toolbar as ToolbarPosition) : 'left',
+    toolbarSide: toolbarSetting(raw),
     showCursors: raw.showCursors !== false,
     snapShapes: raw.snapShapes === true,
   }
