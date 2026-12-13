@@ -61,6 +61,7 @@ button:disabled { cursor: default; }
 
 /* ── Logo ── */
 .gb-logo { display: inline-flex; align-items: center; gap: 8px; font-family: var(--gb-font-display); font-weight: 500; font-size: 16px; letter-spacing: -0.02em; }
+.gb-logo-link { color: inherit; text-decoration: none; border-radius: 6px; }
 .gb-logo-mark { width: 26px; height: 26px; border-radius: 50%; background: var(--gb-accent); position: relative; flex-shrink: 0; }
 .gb-logo-mark::before { content: ""; position: absolute; inset: 4px; border: 1.5px solid var(--gb-paper); border-radius: 50%; opacity: 0.7; }
 .gb-logo-mark::after { content: ""; position: absolute; inset: 9px; background: var(--gb-paper); border-radius: 50%; opacity: 0.85; }
@@ -363,6 +364,92 @@ button:disabled { cursor: default; }
 
 .gb-fullscreen-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: var(--gb-bg); z-index: 3000; padding: 24px; }
 .gb-fullscreen-msg .gb-modal { animation: none; }
+
+/* ── Landing page (/) ── */
+/* The page scrolls itself: html and body stay fixed for the board. */
+.gb-landing {
+  position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; line-height: 1.5;
+  padding: var(--gb-safe-top) var(--gb-safe-right) var(--gb-safe-bottom) var(--gb-safe-left);
+}
+.gb-landing a { color: inherit; }
+.gb-landing-head, .gb-landing-main, .gb-landing-foot { width: 100%; max-width: 1100px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
+.gb-landing-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 18px; padding-bottom: 18px; }
+.gb-landing-logo { font-size: 20px; }
+.gb-landing-head nav a { font-weight: 700; font-size: 15px; text-decoration: none; padding: 8px 4px; }
+.gb-landing-main { flex: 1; padding-bottom: 40px; }
+.gb-landing h1, .gb-landing h2, .gb-landing h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; }
+.gb-landing h1 { font-size: clamp(34px, 5.4vw, 54px); margin: 0 0 14px; }
+.gb-landing h2 { font-size: 28px; margin: 0; }
+.gb-landing-lede { font-size: 19px; color: var(--gb-ink-soft); margin: 0 0 26px; max-width: 34em; }
+.gb-btn-big { height: auto; font-size: 18px; padding: 15px 26px; border-radius: 12px; gap: 10px; text-decoration: none; box-shadow: var(--gb-shadow-md); }
+.gb-landing a.gb-btn-primary { color: var(--gb-paper); }
+
+.gb-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: center; gap: 56px; padding: 36px 0 56px; }
+.gb-hero-note { font-size: 14px; color: var(--gb-ink-soft); margin: 14px 0 0; }
+.gb-landing-art {
+  aspect-ratio: 1100 / 850; border-radius: 10px; transform: rotate(1deg);
+  background-color: var(--gb-paper); background-image: radial-gradient(var(--gb-line) 1.2px, transparent 1.2px); background-size: 20px 20px;
+  box-shadow: 0 1px 2px rgba(31,29,26,0.08), 0 8px 24px rgba(31,29,26,0.10), 0 24px 56px rgba(31,29,26,0.08);
+}
+.gb-landing-art-svg { display: block; width: 100%; height: 100%; font-family: var(--gb-font-body); }
+
+.gb-steps { padding: 8px 0 8px; }
+.gb-steps ol { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
+.gb-steps li { background: var(--gb-paper); border: var(--gb-stroke); border-radius: var(--gb-radius-lg); box-shadow: var(--gb-shadow-sm); padding: 20px 22px; }
+.gb-steps h3 { font-size: 20px; margin: 12px 0 6px; }
+.gb-steps p { margin: 0; color: var(--gb-ink-soft); font-size: 15px; }
+.gb-step-num { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 50%; background: var(--gb-accent); color: var(--gb-paper); font-weight: 800; font-size: 15px; }
+
+.gb-welcome { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px 32px; flex-wrap: wrap; padding: 36px 0 36px; }
+.gb-welcome h1 { display: flex; align-items: center; gap: 14px; font-size: clamp(30px, 4.4vw, 44px); margin-bottom: 8px; }
+.gb-welcome .gb-landing-lede { margin: 0; }
+.gb-welcome-avatar { width: 44px; height: 44px; font-family: var(--gb-font-body); font-size: 16px; letter-spacing: 0; box-shadow: var(--gb-shadow-sm); }
+
+.gb-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 18px; border-bottom: var(--gb-stroke); }
+.gb-section-sub { margin: 4px 0 0; font-size: 14px; color: var(--gb-ink-soft); }
+.gb-landing-search { width: 280px; max-width: 100%; height: 38px; background: var(--gb-paper); }
+.gb-landing-search input { font-size: 14px; }
+.gb-board-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.gb-board-card {
+  display: flex; align-items: center; background: var(--gb-paper); border: var(--gb-stroke); border-radius: var(--gb-radius-lg);
+  box-shadow: var(--gb-shadow-sm); transition: transform .12s, box-shadow .15s, border-color .15s;
+}
+.gb-board-card a { flex: 1; min-width: 0; display: flex; align-items: center; gap: 16px; padding: 16px 8px 16px 18px; text-decoration: none; border-radius: var(--gb-radius-lg); }
+.gb-board-card .gb-icon-btn { margin-right: 8px; color: var(--gb-ink-soft); }
+.gb-board-glyph { width: 40px; height: 40px; flex-shrink: 0; border-radius: 3px; transform: rotate(-4deg); box-shadow: 0 1px 3px rgba(31,29,26,0.18); }
+.gb-board-card-text { min-width: 0; display: flex; flex-direction: column; }
+.gb-board-card-title { font-family: var(--gb-font-display); font-size: 17px; font-weight: 500; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-board-card-when { font-size: 13px; color: var(--gb-ink-soft); margin-top: 2px; }
+.gb-landing-more { margin-top: 16px; }
+
+.gb-landing-fine { font-size: 14px; color: var(--gb-ink-soft); margin: 40px 0 0; max-width: 46em; }
+.gb-landing-foot { padding-bottom: 32px; font-size: 14px; color: var(--gb-ink-soft); }
+.gb-landing-foot-inner { border-top: var(--gb-stroke); padding-top: 20px; }
+.gb-landing-foot nav { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: 6px; }
+.gb-landing-foot nav a { color: var(--gb-accent); text-underline-offset: 3px; font-weight: 600; }
+.gb-landing-foot p { margin: 0; }
+
+@media (hover: hover) {
+  .gb-landing-head nav a:hover, .gb-logo-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .gb-board-card:hover { transform: translateY(-2px); box-shadow: var(--gb-shadow-md); border-color: var(--gb-ink-soft); }
+}
+
+@media (max-width: 860px) {
+  .gb-hero { grid-template-columns: 1fr; gap: 36px; padding: 20px 0 44px; }
+  .gb-landing-art { max-width: 560px; }
+  .gb-steps ol { grid-template-columns: 1fr; gap: 12px; }
+}
+@media (max-width: 560px) {
+  .gb-landing-head, .gb-landing-main, .gb-landing-foot { padding-left: 18px; padding-right: 18px; }
+  .gb-landing-lede { font-size: 17px; margin-bottom: 22px; }
+  .gb-btn-big { width: 100%; justify-content: center; }
+  .gb-welcome { padding: 20px 0 28px; }
+  .gb-welcome h1 { gap: 12px; }
+  .gb-welcome-avatar { width: 36px; height: 36px; font-size: 14px; }
+  .gb-landing-search { width: 100%; }
+  .gb-board-grid { grid-template-columns: 1fr; gap: 10px; }
+}
 
 /* Hover effects only where something can hover (a mouse, a trackpad): on a touch
    screen a tapped button would keep looking hovered, and the boards list hides

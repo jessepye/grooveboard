@@ -1,7 +1,13 @@
-// Board addresses: https://grooveboard.online/b/<board uuid>. Opening "/" starts a new
-// board. CloudFront serves index.html for /b/… paths (infra/template.yaml).
+// Addresses: / is the landing page, /new starts a board, and
+// https://grooveboard.online/b/<board uuid> opens that board. Any other path shows the
+// landing page. CloudFront serves index.html for all of them (infra/template.yaml).
 
 import { isBoardId, newBoardId } from '@grooveboard/shared'
+
+export type Route = { kind: 'home' } | { kind: 'board'; id: string }
+
+export const HOME_PATH = '/'
+export const NEW_BOARD_PATH = '/new'
 
 export function boardIdFromPath(pathname: string): string | null {
   const m = /^\/b\/([^/]+)\/?$/.exec(pathname)
@@ -12,12 +18,18 @@ export const boardPath = (id: string) => `/b/${id}`
 
 export const boardUrl = (id: string) => `${window.location.origin}${boardPath(id)}`
 
-/** The board in the address bar; starts a new board (and puts it in the address bar)
- * when there is none. */
-export function ensureBoardId(): string {
-  const id = boardIdFromPath(window.location.pathname)
-  if (id) return id
-  const fresh = newBoardId()
-  window.history.replaceState(null, '', boardPath(fresh))
-  return fresh
+const isNewBoardPath = (pathname: string) => /^\/new\/?$/.test(pathname)
+
+/** What the address bar asks for. /new makes a board and puts its address in place of
+ * /new, so going back doesn't make another one. */
+export function currentRoute(): Route {
+  const { pathname } = window.location
+  const id = boardIdFromPath(pathname)
+  if (id) return { kind: 'board', id }
+  if (isNewBoardPath(pathname)) {
+    const fresh = newBoardId()
+    window.history.replaceState(null, '', boardPath(fresh))
+    return { kind: 'board', id: fresh }
+  }
+  return { kind: 'home' }
 }

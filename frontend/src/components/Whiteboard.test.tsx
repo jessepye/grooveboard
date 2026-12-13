@@ -15,7 +15,7 @@ const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', to
 function Harness({ session }: { session: BoardSession }) {
   const snapshot = useSessionSnapshot(session)
   const [prefs, setPrefs] = useState(PREFS)
-  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} />
+  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} onHome={() => {}} />
 }
 
 let session: BoardSession

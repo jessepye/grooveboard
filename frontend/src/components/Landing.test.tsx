@@ -1,0 +1,147 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { defaultBoardTitle } from '@grooveboard/shared'
+import { Landing } from './Landing'
+import { LandingArt } from './LandingArt'
+import { BoardsDrawer } from './BoardsDrawer'
+import type { BoardList, RecentBoard } from '../lib/prefs'
+
+const ME = { name: 'Happy Otter', color: '#F25B3A' }
+const DAY = 24 * 60 * 60 * 1000
+const id = (n: number) => `6f1c2a4e-8b3d-4c5e-9f70-${String(n).padStart(12, '0')}`
+
+/** A list of boards kept in memory, as an account's list could be later. */
+function boardList(boards: RecentBoard[]): BoardList & { boards: RecentBoard[] } {
+  return {
+    boards,
+    list() { return [...this.boards] },
+    forget(id) { this.boards = this.boards.filter(b => b.id !== id) },
+  }
+}
+
+function setup(boards: RecentBoard[] = []) {
+  const list = boardList(boards)
+  const onOpenBoard = vi.fn()
+  const onNewBoard = vi.fn()
+  render(<Landing boards={list} me={ME} onOpenBoard={onOpenBoard} onNewBoard={onNewBoard} />)
+  return { list, onOpenBoard, onNewBoard }
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
+describe('Landing, new here', () => {
+  it('says what GrooveBoard is and starts a board in one press', async () => {
+    const { onNewBoard } = setup()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('A simple whiteboard to draw on together')
+    const start = screen.getByRole('link', { name: 'Start a new board' })
+    expect(start).toHaveAttribute('href', '/new')
+    await userEvent.click(start)
+    expect(onNewBoard).toHaveBeenCalledOnce()
+    expect(document.title).toBe('GrooveBoard: a free, simple online whiteboard')
+  })
+
+  it('explains how it works, and not a list of boards', () => {
+    setup()
+    expect(screen.getByRole('heading', { name: 'How it works' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Your boards' })).toBeNull()
+    expect(screen.getByText(/deleted 30 days after anyone last opens or changes them/)).toBeInTheDocument()
+  })
+
+  it('leaves Ctrl-click to the browser, to start a board in a new tab', () => {
+    const { onNewBoard } = setup()
+    // jsdom can't open tabs: stop its navigation once the page has let the click through.
+    let followed = false
+    const follow = (e: Event) => {
+      followed = !e.defaultPrevented
+      e.preventDefault()
+    }
+    window.addEventListener('click', follow)
+    fireEvent.click(screen.getByRole('link', { name: 'Start a new board' }), { ctrlKey: true })
+    window.removeEventListener('click', follow)
+    expect(followed).toBe(true)
+    expect(onNewBoard).not.toHaveBeenCalled()
+  })
+})
+
+describe('Landing, coming back', () => {
+  const now = Date.now()
+  const recent: RecentBoard[] = [
+    { id: id(1), title: 'Volcano project', openedAt: now - 60_000 },
+    { id: id(2), title: '', openedAt: now - 2 * DAY },
+  ]
+
+  it('greets you by your made-up name, with the start button still first', () => {
+    const { onNewBoard } = setup(recent)
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome back, Happy Otter.')
+    fireEvent.click(screen.getByRole('link', { name: 'Start a new board' }))
+    expect(onNewBoard).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('heading', { name: 'How it works' })).toBeNull()
+  })
+
+  it('lists your boards, untitled ones by their made-up names, and opens them', async () => {
+    const { onOpenBoard } = setup(recent)
+    const list = within(screen.getByRole('list'))
+    const volcano = list.getByRole('link', { name: /Volcano project/ })
+    expect(volcano).toHaveAttribute('href', `/b/${id(1)}`)
+    expect(volcano).toHaveTextContent('Opened 1 min ago')
+    expect(list.getByRole('link', { name: new RegExp(defaultBoardTitle(id(2))) })).toHaveTextContent('Opened 2 days ago')
+    await userEvent.click(volcano)
+    expect(onOpenBoard).toHaveBeenCalledWith(id(1))
+  })
+
+  it('takes a board off the list; with none left it is the new-here page', async () => {
+    const { list } = setup(recent)
+    await userEvent.click(screen.getByRole('button', { name: 'Remove Volcano project from this list' }))
+    expect(list.boards.map(b => b.id)).toEqual([id(2)])
+    expect(screen.queryByRole('link', { name: /Volcano project/ })).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /^Remove .* from this list$/ }))
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('A simple whiteboard')
+  })
+
+  it('warns that a board not opened here for 30 days may be gone', () => {
+    setup([{ id: id(3), title: 'Old one', openedAt: now - 31 * DAY }])
+    expect(screen.getByRole('link', { name: /Old one/ })).toHaveTextContent(/may have been deleted/)
+  })
+
+  it('shows the first 12 boards, with a search box once the list is long', async () => {
+    const many = Array.from({ length: 15 }, (_, i) => ({ id: id(i + 10), title: `Board ${i + 1}`, openedAt: now - i * 1000 }))
+    setup(many)
+    expect(screen.getAllByRole('listitem')).toHaveLength(12)
+    await userEvent.type(screen.getByRole('searchbox', { name: 'Search your boards' }), 'board 1')
+    // Board 1, and Board 10 to 15.
+    expect(screen.getAllByRole('listitem')).toHaveLength(7)
+    await userEvent.clear(screen.getByRole('searchbox'))
+    await userEvent.click(screen.getByRole('button', { name: 'Show all 15 boards' }))
+    expect(screen.getAllByRole('listitem')).toHaveLength(15)
+  })
+
+  it('has no search box for a short list', () => {
+    setup(recent)
+    expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+})
+
+describe('LandingArt', () => {
+  const animations = (c: HTMLElement) => c.querySelectorAll('animate, animateMotion, animateTransform').length
+
+  it('moves, unless the browser asks for less motion', () => {
+    const moving = render(<LandingArt />)
+    expect(animations(moving.container)).toBeGreaterThan(0)
+    moving.unmount()
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') }))
+    const still = render(<LandingArt />)
+    expect(animations(still.container)).toBe(0)
+  })
+})
+
+describe('BoardsDrawer', () => {
+  it('goes back to the landing page from the logo', async () => {
+    const onHome = vi.fn()
+    render(<BoardsDrawer currentId={id(1)} onOpen={() => {}} onNew={() => {}} onHome={onHome} onClose={() => {}} />)
+    const home = screen.getByRole('link', { name: 'GrooveBoard' })
+    expect(home).toHaveAttribute('href', '/')
+    await userEvent.click(home)
+    expect(onHome).toHaveBeenCalledOnce()
+  })
+})

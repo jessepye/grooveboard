@@ -1,5 +1,7 @@
 # Boards (/b/<id>) are private to whoever has the link: keep them out of search results.
+# /new starts a board: crawlers following "Start a board" links shouldn't make them.
 User-agent: *
 Disallow: /b/
+Disallow: /new
 
 Sitemap: https://grooveboard.online/sitemap.xml

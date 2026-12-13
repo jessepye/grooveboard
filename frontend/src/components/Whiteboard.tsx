@@ -30,6 +30,8 @@ interface WhiteboardProps {
   onPrefs(prefs: Prefs): void
   onOpenBoard(id: string): void
   onNewBoard(): void
+  /** Back to the landing page. */
+  onHome(): void
 }
 
 const SETTINGS_KEY = 'grooveboard:tools'
@@ -69,7 +71,7 @@ function loadToolSettings(): ToolSettings {
 const isTyping = (el: EventTarget | null) =>
   el instanceof HTMLElement && (el.isContentEditable || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')
 
-export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenBoard, onNewBoard }: WhiteboardProps) {
+export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenBoard, onNewBoard, onHome }: WhiteboardProps) {
   const [toolSettings, setSettings] = useState(loadToolSettings)
   // Shape snapping is a setting of yours (Settings), not of the toolbar.
   const settings = { ...toolSettings, snapShapes: prefs.snapShapes }
@@ -296,6 +298,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
             setPanel(null)
             onNewBoard()
           }}
+          onHome={onHome}
           onClose={closePanel}
         />
       )}

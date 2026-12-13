@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { boardIdFromPath, boardPath } from './route'
+import { boardIdFromPath, boardPath, currentRoute } from './route'
 import { loadPrefs, savePrefs, rememberBoard, recentBoards, forgetBoard } from './prefs'
 import { History } from './history'
 import { distToSegment, hitItem, appendPoint, roundCoord } from './geometry'
@@ -22,6 +22,30 @@ describe('route', () => {
 
   it('builds the path for a board', () => {
     expect(boardPath(BOARD)).toBe(`/b/${BOARD}`)
+  })
+
+  it('shows the landing page at / and at addresses it does not know', () => {
+    for (const path of ['/', '/elsewhere', '/b/42']) {
+      window.history.replaceState(null, '', path)
+      expect(currentRoute()).toEqual({ kind: 'home' })
+      expect(window.location.pathname).toBe(path)
+    }
+  })
+
+  it('opens the board in the address', () => {
+    window.history.replaceState(null, '', `/b/${BOARD}`)
+    expect(currentRoute()).toEqual({ kind: 'board', id: BOARD })
+  })
+
+  it('starts a board at /new, and puts its address in place of /new', () => {
+    window.history.replaceState(null, '', '/new')
+    const route = currentRoute()
+    expect(route.kind).toBe('board')
+    const id = route.kind === 'board' ? route.id : ''
+    expect(window.location.pathname).toBe(`/b/${id}`)
+    expect(boardIdFromPath(window.location.pathname)).toBe(id)
+    // Reading it again (a re-render, going back) doesn't start another one.
+    expect(currentRoute()).toEqual({ kind: 'board', id })
   })
 })
 

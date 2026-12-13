@@ -83,3 +83,13 @@ export function rememberBoard(board: RecentBoard) {
 export function forgetBoard(id: string) {
   write(RECENT_KEY, recentBoards().filter(b => b.id !== id))
 }
+
+/** Where "your boards" come from. Today that's this device; with accounts it can be the
+ * account, and the screens that list boards stay as they are. */
+export interface BoardList {
+  list(): RecentBoard[]
+  /** Takes a board off the list. The board itself stays. */
+  forget(id: string): void
+}
+
+export const deviceBoards: BoardList = { list: recentBoards, forget: forgetBoard }
