@@ -215,6 +215,26 @@ describe('Whiteboard', () => {
     expect(JSON.parse(localStorage.getItem('grooveboard:tools')!)).not.toHaveProperty('tool')
   })
 
+  it('erases whole lines unless you picked the pixel eraser', async () => {
+    // Saved before: 'pixel' was saved from the first visit on, picked or not.
+    localStorage.setItem('grooveboard:tools', JSON.stringify({ eraserMode: 'pixel', sizes: { pen: 6 } }))
+    const { unmount } = render(<Harness session={session} />)
+    act(() => socket.join())
+    await userEvent.keyboard('e')
+    await userEvent.click(screen.getByRole('button', { name: /^eraser/i }))
+    expect(screen.getByRole('button', { name: /whole stroke/i })).toHaveAttribute('aria-pressed', 'true')
+    expect(JSON.parse(localStorage.getItem('grooveboard:tools')!)).toMatchObject({ eraser: 'stroke', sizes: { pen: 6 } })
+    // Picked now, the pixel eraser stays.
+    await userEvent.click(screen.getByRole('button', { name: /pixel eraser/i }))
+    expect(JSON.parse(localStorage.getItem('grooveboard:tools')!)).toMatchObject({ eraser: 'pixel' })
+    expect(JSON.parse(localStorage.getItem('grooveboard:tools')!)).not.toHaveProperty('eraserMode')
+    unmount()
+    render(<Harness session={session} />)
+    await userEvent.keyboard('e')
+    await userEvent.click(screen.getByRole('button', { name: /^eraser/i }))
+    expect(screen.getByRole('button', { name: /pixel eraser/i })).toHaveAttribute('aria-pressed', 'true')
+  })
+
   it('switches tools from the keyboard, but not while typing', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())
