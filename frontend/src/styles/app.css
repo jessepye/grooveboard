@@ -376,7 +376,9 @@ button:disabled { cursor: default; }
 .gb-landing-head, .gb-landing-main, .gb-landing-foot { width: 100%; max-width: 1100px; margin: 0 auto; padding-left: 28px; padding-right: 28px; }
 .gb-landing-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 18px; padding-bottom: 18px; }
 .gb-landing-logo { font-size: 20px; }
-.gb-landing-head nav a { font-weight: 700; font-size: 15px; text-decoration: none; padding: 8px 4px; }
+.gb-landing-nav { display: flex; align-items: center; gap: 6px; }
+.gb-landing-about { font-weight: 700; font-size: 15px; text-decoration: none; padding: 8px 10px; }
+.gb-landing-nav .gb-btn { font-size: 15px; }
 .gb-landing-main { flex: 1; padding-bottom: 40px; }
 .gb-landing h1, .gb-landing h2, .gb-landing h3 { font-family: var(--gb-font-display); font-weight: 500; letter-spacing: -0.02em; line-height: 1.1; }
 .gb-landing h1 { font-size: clamp(34px, 5.4vw, 54px); margin: 0 0 14px; }
@@ -404,7 +406,7 @@ button:disabled { cursor: default; }
 .gb-welcome { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px 32px; flex-wrap: wrap; padding: 36px 0 36px; }
 .gb-welcome h1 { display: flex; align-items: center; gap: 14px; font-size: clamp(30px, 4.4vw, 44px); margin-bottom: 8px; }
 .gb-welcome .gb-landing-lede { margin: 0; }
-.gb-welcome-avatar { width: 44px; height: 44px; font-family: var(--gb-font-body); font-size: 16px; letter-spacing: 0; box-shadow: var(--gb-shadow-sm); }
+.gb-welcome-avatar { width: 44px; height: 44px; background: var(--gb-bg-deep); color: var(--gb-ink-soft); box-shadow: var(--gb-shadow-sm); }
 
 .gb-section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px 24px; flex-wrap: wrap; padding-bottom: 14px; margin-bottom: 18px; border-bottom: var(--gb-stroke); }
 .gb-section-sub { margin: 4px 0 0; font-size: 14px; color: var(--gb-ink-soft); }
@@ -423,6 +425,21 @@ button:disabled { cursor: default; }
 .gb-board-card-when { font-size: 13px; color: var(--gb-ink-soft); margin-top: 2px; }
 .gb-landing-more { margin-top: 16px; }
 
+/* Accounts: not built yet. The way in, from the boards list, and the "coming soon" note. */
+.gb-account-callout {
+  display: flex; align-items: center; gap: 16px 20px; flex-wrap: wrap; margin-top: 28px; padding: 18px 20px;
+  border: 1.5px dashed var(--gb-line); border-radius: var(--gb-radius-lg); background: var(--gb-bg);
+}
+.gb-account-callout-icon { width: 44px; height: 44px; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; background: var(--gb-paper); color: var(--gb-accent); box-shadow: var(--gb-shadow-sm); }
+.gb-account-callout-text { flex: 1 1 320px; min-width: 0; }
+.gb-landing .gb-account-callout h2 { font-size: 20px; margin: 0 0 4px; }
+.gb-account-callout p { margin: 0; font-size: 15px; color: var(--gb-ink-soft); }
+.gb-account-callout-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.gb-account p { margin: 12px 0 0; font-size: 14px; line-height: 1.5; }
+.gb-account-soon { background: var(--gb-mango); color: var(--gb-ink); margin-top: 14px; }
+.gb-account-switch { color: var(--gb-ink-soft); }
+.gb-link-btn { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--gb-accent); text-decoration: underline; text-underline-offset: 3px; }
+
 .gb-landing-fine { font-size: 14px; color: var(--gb-ink-soft); margin: 40px 0 0; max-width: 46em; }
 .gb-landing-foot { padding-bottom: 32px; font-size: 14px; color: var(--gb-ink-soft); }
 .gb-landing-foot-inner { border-top: var(--gb-stroke); padding-top: 20px; }
@@ -431,7 +448,7 @@ button:disabled { cursor: default; }
 .gb-landing-foot p { margin: 0; }
 
 @media (hover: hover) {
-  .gb-landing-head nav a:hover, .gb-logo-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+  .gb-landing-about:hover, .gb-logo-link:hover { text-decoration: underline; text-underline-offset: 4px; }
   .gb-board-card:hover { transform: translateY(-2px); box-shadow: var(--gb-shadow-md); border-color: var(--gb-ink-soft); }
 }
 
@@ -446,7 +463,12 @@ button:disabled { cursor: default; }
   .gb-btn-big { width: 100%; justify-content: center; }
   .gb-welcome { padding: 20px 0 28px; }
   .gb-welcome h1 { gap: 12px; }
-  .gb-welcome-avatar { width: 36px; height: 36px; font-size: 14px; }
+  .gb-welcome-avatar { width: 36px; height: 36px; }
+  .gb-welcome-avatar svg { width: 20px; height: 20px; }
+  /* Room for Sign in only: About is in the footer, and creating an account is a tap away in its note. */
+  .gb-landing-about, .gb-landing-create { display: none; }
+  .gb-account-callout-actions { width: 100%; }
+  .gb-account-callout-actions .gb-btn-primary { flex: 1; justify-content: center; }
   .gb-landing-search { width: 100%; }
   .gb-board-grid { grid-template-columns: 1fr; gap: 10px; }
 }
@@ -477,6 +499,25 @@ button:disabled { cursor: default; }
   .gb-zoom button { min-width: 44px; padding: 0 8px; }
   .gb-zoom input[type="range"] { width: 90px; }
   .gb-zoom svg { display: none; }
+}
+/* A phone can't fit the whole top bar in one row: home, boards and the title take the
+   first, the tools the second. What sits under the bar moves down with it. */
+@media (max-width: 600px) {
+  .gb-topbar { flex-wrap: wrap; }
+  .gb-topbar > .gb-topbar-group:first-child { flex: 1 1 100%; }
+  .gb-topbar > .gb-topbar-group:last-child { margin-left: auto; }
+  .gb-topbar .gb-title-box { flex: 1; }
+  .gb-title { max-width: none; }
+  .gb-title-input { max-width: none; width: auto; flex: 1; min-width: 0; }
+  .gb-title-box .gb-chip { margin-left: auto; }
+  .gb-toolbar.top, .gb-follow-banner { top: calc(104px + var(--gb-safe-top)); }
+  .gb-toasts { top: calc(108px + var(--gb-safe-top)); }
+  /* A tool column sits in the middle of the room between the top bar and the page controls. */
+  .gb-toolbar.left, .gb-toolbar.right { top: calc(50% + 20px); }
+}
+/* A short phone screen: smaller tools, so the column fits in that room. */
+@media (max-width: 600px) and (max-height: 620px) {
+  .gb-toolbar.left .gb-tool, .gb-toolbar.right .gb-tool { width: 38px; height: 38px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

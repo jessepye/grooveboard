@@ -12,10 +12,10 @@ import { useSessionSnapshot } from '../realtime/useBoardSession'
 const BOARD = '6f1c2a4e-8b3d-4c5e-9f70-112233445566'
 const PREFS: Prefs = { name: 'Happy Otter', color: '#F25B3A', theme: 'sunny', toolbar: 'left', showCursors: true, snapShapes: false }
 
-function Harness({ session }: { session: BoardSession }) {
+function Harness({ session, onHome = () => {} }: { session: BoardSession; onHome?: () => void }) {
   const snapshot = useSessionSnapshot(session)
   const [prefs, setPrefs] = useState(PREFS)
-  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} onHome={() => {}} />
+  return <Whiteboard boardId={BOARD} session={session} snapshot={snapshot} prefs={prefs} onPrefs={setPrefs} onOpenBoard={() => {}} onNewBoard={() => {}} onHome={onHome} />
 }
 
 let session: BoardSession
@@ -46,6 +46,15 @@ describe('Whiteboard', () => {
     render(<Harness session={session} />)
     act(() => socket.join([{ page: 0, item: { id: 'sticky001', t: 1, u: 1, kind: 'sticky', x: 10, y: 10, color: '#FFE066', rot: 1, text: 'Hello there' } }]))
     expect(screen.getByDisplayValue('Hello there')).toBeInTheDocument()
+  })
+
+  it('goes back to the landing page with the home button', async () => {
+    const onHome = vi.fn()
+    render(<Harness session={session} onHome={onHome} />)
+    const home = screen.getByRole('link', { name: 'Home' })
+    expect(home).toHaveAttribute('href', '/')
+    await userEvent.click(home)
+    expect(onHome).toHaveBeenCalledOnce()
   })
 
   it('gives an untitled board a friendly name from its id', () => {

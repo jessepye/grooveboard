@@ -35,7 +35,7 @@ export function App() {
   }, [])
 
   if (route.kind === 'home') {
-    return <Landing boards={deviceBoards} me={prefs} onOpenBoard={open} onNewBoard={newBoard} />
+    return <Landing boards={deviceBoards} onOpenBoard={open} onNewBoard={newBoard} />
   }
   return (
     <BoardScreen

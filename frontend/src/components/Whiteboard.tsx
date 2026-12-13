@@ -232,6 +232,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
         me={prefs}
         peers={snapshot.peers}
         following={leader ? following : null}
+        onHome={onHome}
         onFollow={id => setFollowing(f => (f === id ? null : id))}
         onBoards={() => setPanel('boards')}
         onShare={() => setPanel('share')}

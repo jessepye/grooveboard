@@ -1,8 +1,10 @@
-// The bar across the top: boards drawer, board title, connection status, undo/redo,
-// who's here (tap to follow someone), share, help and settings.
+// The bar across the top: home, boards drawer, board title, connection status, undo/redo,
+// who's here (tap to follow someone), share, help and settings. On a phone it takes two
+// rows: the title gets one, the tools the other (styles/app.css).
 
 import { useEffect, useRef, useState } from 'react'
 import { initials, LIMITS, type Peer } from '@grooveboard/shared'
+import { HOME_PATH, inPageClick } from '../lib/route'
 import type { Status } from '../realtime/session'
 import { Icon } from './Icon'
 
@@ -23,6 +25,8 @@ interface TopBarProps {
   following: string | null
   /** Start (or stop) following someone. */
   onFollow(id: string): void
+  /** Back to the landing page. */
+  onHome(): void
   onBoards(): void
   onShare(): void
   onSettings(): void
@@ -32,7 +36,7 @@ interface TopBarProps {
 const MAX_AVATARS = 5
 
 export function TopBar(props: TopBarProps) {
-  const { title, defaultTitle, onTitle, status, pending, canUndo, canRedo, onUndo, onRedo, me, peers, following, onFollow, onBoards, onShare, onSettings, onHelp } = props
+  const { title, defaultTitle, onTitle, status, pending, canUndo, canRedo, onUndo, onRedo, me, peers, following, onFollow, onHome, onBoards, onShare, onSettings, onHelp } = props
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
   const [people, setPeople] = useState(false)
@@ -73,6 +77,9 @@ export function TopBar(props: TopBarProps) {
   return (
     <header className="gb-topbar">
       <div className="gb-topbar-group">
+        <a className="gb-btn gb-btn-icon" href={HOME_PATH} onClick={inPageClick(onHome)} title="Home" aria-label="Home">
+          <Icon name="home" size={17} />
+        </a>
         <button className="gb-btn" onClick={onBoards} title="Your boards" aria-label="Your boards">
           <Icon name="menu" size={16} />
           <span className="gb-hide-small">Boards</span>

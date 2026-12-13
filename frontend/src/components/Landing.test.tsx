@@ -7,7 +7,6 @@ import { LandingArt } from './LandingArt'
 import { BoardsDrawer } from './BoardsDrawer'
 import type { BoardList, RecentBoard } from '../lib/prefs'
 
-const ME = { name: 'Happy Otter', color: '#F25B3A' }
 const DAY = 24 * 60 * 60 * 1000
 const id = (n: number) => `6f1c2a4e-8b3d-4c5e-9f70-${String(n).padStart(12, '0')}`
 
@@ -24,7 +23,7 @@ function setup(boards: RecentBoard[] = []) {
   const list = boardList(boards)
   const onOpenBoard = vi.fn()
   const onNewBoard = vi.fn()
-  render(<Landing boards={list} me={ME} onOpenBoard={onOpenBoard} onNewBoard={onNewBoard} />)
+  render(<Landing boards={list} onOpenBoard={onOpenBoard} onNewBoard={onNewBoard} />)
   return { list, onOpenBoard, onNewBoard }
 }
 
@@ -71,9 +70,9 @@ describe('Landing, coming back', () => {
     { id: id(2), title: '', openedAt: now - 2 * DAY },
   ]
 
-  it('greets you by your made-up name, with the start button still first', () => {
+  it('welcomes you back as an anonymous user, with the start button still first', () => {
     const { onNewBoard } = setup(recent)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome back, Happy Otter.')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Welcome back, anonymous user.')
     fireEvent.click(screen.getByRole('link', { name: 'Start a new board' }))
     expect(onNewBoard).toHaveBeenCalledOnce()
     expect(screen.queryByRole('heading', { name: 'How it works' })).toBeNull()
@@ -119,6 +118,42 @@ describe('Landing, coming back', () => {
   it('has no search box for a short list', () => {
     setup(recent)
     expect(screen.queryByRole('searchbox')).toBeNull()
+  })
+})
+
+describe('Landing, accounts (not built yet)', () => {
+  it('offers Sign in and Create account in the header, both versions', async () => {
+    setup()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    const dialog = screen.getByRole('dialog', { name: 'Sign in' })
+    expect(dialog).toHaveTextContent('Coming soon')
+    expect(dialog).toHaveTextContent('you don’t need one')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Got it' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    expect(screen.getByRole('dialog', { name: 'Create an account' })).toBeInTheDocument()
+  })
+
+  it('switches between signing in and creating an account', async () => {
+    setup()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Create an account' }))
+    expect(screen.getByRole('dialog', { name: 'Create an account' })).toBeInTheDocument()
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('dialog', { name: 'Sign in' })).toBeInTheDocument()
+  })
+
+  it('tells someone coming back that their list is only on this device', async () => {
+    setup([{ id: id(1), title: 'Volcano project', openedAt: Date.now() }])
+    const note = screen.getByRole('complementary', { name: 'Keep your boards on every device' })
+    expect(note).toHaveTextContent('only on this device')
+    await userEvent.click(within(note).getByRole('button', { name: 'Create an account' }))
+    expect(screen.getByRole('dialog', { name: 'Create an account' })).toBeInTheDocument()
+  })
+
+  it('has no such note for someone new', () => {
+    setup()
+    expect(screen.queryByRole('complementary')).toBeNull()
   })
 })
 

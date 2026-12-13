@@ -20,6 +20,22 @@ export const boardUrl = (id: string) => `${window.location.origin}${boardPath(id
 
 const isNewBoardPath = (pathname: string) => /^\/new\/?$/.test(pathname)
 
+interface LinkClick {
+  metaKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  button: number
+  preventDefault(): void
+}
+
+/** A link's click handler that goes there without reloading the page. Ctrl/Cmd/Shift-
+ * clicks and middle clicks are left to the browser, to open the link in a new tab. */
+export const inPageClick = (go: () => void) => (e: LinkClick) => {
+  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
+  e.preventDefault()
+  go()
+}
+
 /** What the address bar asks for. /new makes a board and puts its address in place of
  * /new, so going back doesn't make another one. */
 export function currentRoute(): Route {

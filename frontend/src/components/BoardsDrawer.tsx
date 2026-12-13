@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { boardTitle } from '@grooveboard/shared'
-import { HOME_PATH, boardPath } from '../lib/route'
+import { HOME_PATH, boardPath, inPageClick } from '../lib/route'
 import { deviceBoards, type RecentBoard } from '../lib/prefs'
 import { Icon } from './Icon'
 import { timeAgo } from './constants'
@@ -36,11 +36,7 @@ export function BoardsDrawer({ currentId, onOpen, onNew, onHome, onClose }: Boar
             className="gb-logo gb-logo-link"
             href={HOME_PATH}
             title="Home"
-            onClick={e => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey) return
-              e.preventDefault()
-              onHome()
-            }}
+            onClick={inPageClick(onHome)}
           >
             <span className="gb-logo-mark" />GrooveBoard
           </a>
@@ -74,11 +70,7 @@ export function BoardsDrawer({ currentId, onOpen, onNew, onHome, onClose }: Boar
               <a
                 href={boardPath(b.id)}
                 aria-current={b.id === currentId ? 'page' : undefined}
-                onClick={e => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey) return
-                  e.preventDefault()
-                  onOpen(b.id)
-                }}
+                onClick={inPageClick(() => onOpen(b.id))}
               >
                 <span className="gb-dot" style={{ width: 10, height: 10, background: 'var(--gb-accent)' }} />
                 <span style={{ minWidth: 0 }}>

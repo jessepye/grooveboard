@@ -1,13 +1,15 @@
 // The landing page at /. Two versions, chosen by whether this device has opened boards:
 // - new here: what GrooveBoard is, a big button to start a board, and how it works;
-// - coming back: a greeting with your made-up name, the same button, and your boards.
-// Starting a board is one press in both.
+// - coming back: "Welcome back, anonymous user", the same button, and your boards.
+// Starting a board is one press in both. Sign in and Create account are always in the
+// header; accounts aren't built yet, so they open a "coming soon" note (AccountModal).
 
-import { useEffect, useState, type MouseEvent } from 'react'
-import { LIMITS, boardTitle, initials } from '@grooveboard/shared'
+import { useEffect, useState } from 'react'
+import { LIMITS, boardTitle } from '@grooveboard/shared'
 import { STICKY_COLORS } from '../drawing/gestures'
 import type { BoardList, RecentBoard } from '../lib/prefs'
-import { NEW_BOARD_PATH, boardPath } from '../lib/route'
+import { NEW_BOARD_PATH, boardPath, inPageClick } from '../lib/route'
+import { AccountModal, type AccountAction } from './AccountModal'
 import { Icon } from './Icon'
 import { LandingArt } from './LandingArt'
 import { timeAgo } from './constants'
@@ -22,21 +24,13 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 interface LandingProps {
   boards: BoardList
-  /** Your made-up name and color. */
-  me: { name: string; color: string }
   onOpenBoard(id: string): void
   onNewBoard(): void
 }
 
-/** Plain clicks stay in the page; Ctrl/Cmd/Shift-clicks open the link as the browser would. */
-const inPage = (go: () => void) => (e: MouseEvent) => {
-  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
-  e.preventDefault()
-  go()
-}
-
-export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
+export function Landing({ boards, onOpenBoard, onNewBoard }: LandingProps) {
   const [list, setList] = useState<RecentBoard[]>(() => boards.list())
+  const [account, setAccount] = useState<AccountAction | null>(null)
 
   useEffect(() => {
     document.title = HOME_TITLE
@@ -50,7 +44,7 @@ export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
   }, [boards])
 
   const start = (
-    <a className="gb-btn gb-btn-primary gb-btn-big" href={NEW_BOARD_PATH} onClick={inPage(onNewBoard)}>
+    <a className="gb-btn gb-btn-primary gb-btn-big" href={NEW_BOARD_PATH} onClick={inPageClick(onNewBoard)}>
       <Icon name="plus" size={20} />
       Start a new board
     </a>
@@ -61,8 +55,10 @@ export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
     <div className="gb-landing">
       <header className="gb-landing-head">
         <span className="gb-logo gb-landing-logo"><span className="gb-logo-mark" />GrooveBoard</span>
-        <nav aria-label="GrooveBoard">
-          <a href="/about">About</a>
+        <nav className="gb-landing-nav" aria-label="GrooveBoard">
+          <a className="gb-landing-about" href="/about">About</a>
+          <button className="gb-btn gb-btn-ghost" onClick={() => setAccount('sign-in')}>Sign in</button>
+          <button className="gb-btn gb-landing-create" onClick={() => setAccount('create')}>Create account</button>
         </nav>
       </header>
 
@@ -72,8 +68,8 @@ export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
             <section className="gb-welcome">
               <div className="gb-welcome-text">
                 <h1>
-                  <span className="gb-avatar gb-welcome-avatar" style={{ background: me.color }} aria-hidden="true">{initials(me.name)}</span>
-                  <span>Welcome back, {me.name}.</span>
+                  <span className="gb-avatar gb-welcome-avatar" aria-hidden="true"><Icon name="user" size={24} /></span>
+                  <span>Welcome back, anonymous user.</span>
                 </h1>
                 <p className="gb-landing-lede">Pick up where you left off, or start something new.</p>
               </div>
@@ -87,6 +83,17 @@ export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
                 setList(boards.list())
               }}
             />
+            <aside className="gb-account-callout" aria-labelledby="gb-account-callout-title">
+              <span className="gb-account-callout-icon" aria-hidden="true"><Icon name="user" size={22} /></span>
+              <div className="gb-account-callout-text">
+                <h2 id="gb-account-callout-title">Keep your boards on every device</h2>
+                <p>You’re not signed in, so this list is only on this device. With an account, your boards will be with you on any computer, tablet or phone.</p>
+              </div>
+              <div className="gb-account-callout-actions">
+                <button className="gb-btn gb-btn-primary" onClick={() => setAccount('create')}>Create an account</button>
+                <button className="gb-btn gb-btn-ghost" onClick={() => setAccount('sign-in')}>Sign in</button>
+              </div>
+            </aside>
           </>
         ) : (
           <>
@@ -95,7 +102,7 @@ export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
                 <h1>A simple whiteboard to draw on together</h1>
                 <p className="gb-landing-lede">
                   Start a board, share the link, and everyone can draw, write and add sticky notes at the same time.
-                  No sign-in, nothing to install.
+                  No account needed, nothing to install.
                 </p>
                 {start}
                 <p className="gb-hero-note">Free. Works on computers, Chromebooks, tablets and phones.</p>
@@ -120,9 +127,11 @@ export function Landing({ boards, me, onOpenBoard, onNewBoard }: LandingProps) {
             <a href="/about">About GrooveBoard</a>
             <a href="/jamboard-alternative">Jamboard alternative</a>
           </nav>
-          <p>GrooveBoard is free to use, with no accounts.</p>
+          <p>GrooveBoard is free to use. You don’t need an account.</p>
         </div>
       </footer>
+
+      {account && <AccountModal action={account} onClose={() => setAccount(null)} />}
     </div>
   )
 }
@@ -188,7 +197,7 @@ function YourBoards({ list, onOpen, onForget }: YourBoardsProps) {
           const old = now - b.openedAt > LIMITS.retentionDays * DAY_MS
           return (
             <li key={b.id} className="gb-board-card">
-              <a href={boardPath(b.id)} onClick={inPage(() => onOpen(b.id))}>
+              <a href={boardPath(b.id)} onClick={inPageClick(() => onOpen(b.id))}>
                 <span className="gb-board-glyph" style={{ background: boardColor(b.id) }} aria-hidden="true" />
                 <span className="gb-board-card-text">
                   <span className="gb-board-card-title">{title}</span>
