@@ -48,6 +48,8 @@ function loadSizes(saved: Partial<Record<SizeTool, unknown>> = {}): Record<SizeT
   return sizes
 }
 
+/** Your colors, sizes and choices per tool, as you left them; but a board always opens
+ *  with the pen in hand, whatever tool you last used. */
 function loadToolSettings(): ToolSettings {
   try {
     const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? 'null') as Partial<ToolSettings> | null
@@ -55,7 +57,7 @@ function loadToolSettings(): ToolSettings {
       return {
         ...DEFAULT_SETTINGS,
         ...saved,
-        tool: TOOLS.some(t => t.id === saved.tool) ? saved.tool! : DEFAULT_SETTINGS.tool,
+        tool: DEFAULT_SETTINGS.tool,
         colors: { ...DEFAULT_SETTINGS.colors, ...saved.colors },
         stickyColor: STICKY_COLORS.some(c => c.value === saved.stickyColor) ? saved.stickyColor! : DEFAULT_SETTINGS.stickyColor,
         stamp: STAMP_KINDS.includes(saved.stamp!) ? saved.stamp! : DEFAULT_SETTINGS.stamp,
@@ -92,7 +94,8 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, onOpenB
 
   useEffect(() => {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(toolSettings))
+      const { tool: _tool, ...kept } = toolSettings
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(kept))
     } catch {
       // ignore
     }

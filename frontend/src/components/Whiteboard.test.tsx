@@ -137,9 +137,10 @@ describe('Whiteboard', () => {
   })
 
   it('keeps a saved stamp size within what the slider allows now', async () => {
-    localStorage.setItem('grooveboard:tools', JSON.stringify({ tool: 'stamp', sizes: { stamp: 160, pen: 6 } }))
+    localStorage.setItem('grooveboard:tools', JSON.stringify({ sizes: { stamp: 160, pen: 6 } }))
     render(<Harness session={session} />)
     act(() => socket.join())
+    await userEvent.keyboard('m')
     const page = screen.getByTestId('page')
     fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
     fireEvent.pointerUp(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
@@ -149,14 +150,25 @@ describe('Whiteboard', () => {
     expect(screen.getByRole('slider', { name: /size/i })).toHaveValue('6') // sizes in range stay as saved
   })
 
-  it('places stamps small by default', () => {
-    localStorage.setItem('grooveboard:tools', JSON.stringify({ tool: 'stamp' }))
+  it('places stamps small by default', async () => {
     render(<Harness session={session} />)
     act(() => socket.join())
+    await userEvent.keyboard('m')
     const page = screen.getByTestId('page')
     fireEvent.pointerDown(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
     fireEvent.pointerUp(page, { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
     expect(sentOfType('add')).toMatchObject([{ items: [{ kind: 'stamp', size: 24 }] }])
+  })
+
+  it('opens a board with the pen, whatever tool was last used, and keeps colors and sizes', async () => {
+    localStorage.setItem('grooveboard:tools', JSON.stringify({ tool: 'select', sizes: { pen: 6 } }))
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    expect(screen.getByRole('button', { name: /^pen/i })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByRole('button', { name: /^pen/i }))
+    expect(screen.getByRole('slider', { name: /size/i })).toHaveValue('6')
+    await userEvent.keyboard('v')
+    expect(JSON.parse(localStorage.getItem('grooveboard:tools')!)).not.toHaveProperty('tool')
   })
 
   it('switches tools from the keyboard, but not while typing', async () => {
