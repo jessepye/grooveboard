@@ -44,6 +44,14 @@ describe('site pages', () => {
     expect(d.querySelector('meta[property="og:image"]')?.getAttribute('content')).toBe(`${SITE}/og-image.png`)
   })
 
+  it('starts boards from the plain pages through /new, since / is the landing page', () => {
+    for (const name of sitePages) {
+      const starts = [...doc(pageHtml(name)).querySelectorAll<HTMLAnchorElement>('a.site-cta')]
+      expect(starts.length, name).toBeGreaterThan(0)
+      for (const a of starts) expect(a.getAttribute('href'), `${name}: ${a.textContent}`).toBe('/new')
+    }
+  })
+
   it('gives each plain page one heading, with no app script', () => {
     for (const name of sitePages) {
       const d = doc(pageHtml(name))
@@ -52,8 +60,9 @@ describe('site pages', () => {
     }
   })
 
-  it('keeps boards out of search results', () => {
+  it('keeps boards out of search results, and crawlers from starting them', () => {
     expect(robots).toMatch(/^Disallow: \/b\/$/m)
+    expect(robots).toMatch(/^Disallow: \/new$/m)
     expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`)
   })
 })

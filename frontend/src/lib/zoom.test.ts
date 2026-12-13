@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { anchorScroll, clampZoom, fitScale, floatingInsets, MAX_ZOOM, panPadding, pinchZoom } from './zoom'
+import { anchorScroll, clampZoom, fitScale, floatingInsets, MAX_ZOOM, panPadding, pinchZoom, roomiestSide } from './zoom'
 
 const rect = (left: number, top: number, right: number, bottom: number) => ({ left, top, right, bottom })
 
@@ -48,6 +48,47 @@ describe('fitScale', () => {
   it('never fits larger than the most you can zoom in, or vanishingly small', () => {
     expect(fitScale(10000, 10000, { left: 0, right: 0, top: 0, bottom: 0 })).toBe(MAX_ZOOM)
     expect(fitScale(50, 50, { left: 40, right: 40, top: 40, bottom: 40 })).toBeGreaterThan(0)
+  })
+})
+
+describe('roomiestSide', () => {
+  // Measured in Chromium: the dock is 483×58; the top bar reaches 50px down (94 in two
+  // rows, on a phone), the page controls 60px up.
+  const room = (width: number, height: number, top = 50) => ({ width, height, top, bottom: 60, length: 483, thickness: 58 })
+
+  it('puts the tools down the left on wide screens: laptops, Chromebooks, iPads held sideways', () => {
+    expect(roomiestSide(room(1280, 800))).toBe('left')
+    expect(roomiestSide(room(1366, 657))).toBe('left')
+    expect(roomiestSide(room(1024, 768))).toBe('left')
+  })
+
+  it('puts them along the bottom on a tablet held upright, where the page is then wider', () => {
+    expect(roomiestSide(room(768, 1024))).toBe('bottom')
+    expect(roomiestSide(room(834, 1194))).toBe('bottom')
+    expect(roomiestSide(room(600, 960, 94))).toBe('bottom')
+  })
+
+  it('keeps them down the left on an upright phone, too narrow for the row of tools', () => {
+    expect(roomiestSide(room(390, 664, 94))).toBe('left')
+    // Too short for the column as well: the side where more of it shows.
+    expect(roomiestSide(room(320, 568, 94))).toBe('left')
+  })
+
+  it('puts them along the bottom on a phone held sideways, too short for the column', () => {
+    expect(roomiestSide(room(844, 390))).toBe('bottom')
+    expect(roomiestSide(room(1280, 560))).toBe('bottom')
+  })
+
+  it('stays put unless the other side gives the page noticeably more room', () => {
+    // 900×828: along the bottom the page is 2% bigger than down the left (0.744, 0.729).
+    expect(roomiestSide(room(900, 828), 'left')).toBe('left')
+    expect(roomiestSide(room(900, 828), 'bottom')).toBe('bottom')
+    // 900×804: down the left it's 2% bigger (0.729, 0.715).
+    expect(roomiestSide(room(900, 804), 'bottom')).toBe('bottom')
+    expect(roomiestSide(room(900, 804), 'left')).toBe('left')
+    // Further out, it moves.
+    expect(roomiestSide(room(768, 1024), 'left')).toBe('bottom')
+    expect(roomiestSide(room(1024, 768), 'bottom')).toBe('left')
   })
 })
 

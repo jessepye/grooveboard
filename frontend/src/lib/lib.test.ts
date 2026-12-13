@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { boardIdFromPath, boardPath } from './route'
+import { boardIdFromPath, boardPath, currentRoute } from './route'
 import { loadPrefs, savePrefs, rememberBoard, recentBoards, forgetBoard } from './prefs'
 import { History } from './history'
 import { distToSegment, hitItem, appendPoint, roundCoord } from './geometry'
@@ -23,6 +23,30 @@ describe('route', () => {
   it('builds the path for a board', () => {
     expect(boardPath(BOARD)).toBe(`/b/${BOARD}`)
   })
+
+  it('shows the landing page at / and at addresses it does not know', () => {
+    for (const path of ['/', '/elsewhere', '/b/42']) {
+      window.history.replaceState(null, '', path)
+      expect(currentRoute()).toEqual({ kind: 'home' })
+      expect(window.location.pathname).toBe(path)
+    }
+  })
+
+  it('opens the board in the address', () => {
+    window.history.replaceState(null, '', `/b/${BOARD}`)
+    expect(currentRoute()).toEqual({ kind: 'board', id: BOARD })
+  })
+
+  it('starts a board at /new, and puts its address in place of /new', () => {
+    window.history.replaceState(null, '', '/new')
+    const route = currentRoute()
+    expect(route.kind).toBe('board')
+    const id = route.kind === 'board' ? route.id : ''
+    expect(window.location.pathname).toBe(`/b/${id}`)
+    expect(boardIdFromPath(window.location.pathname)).toBe(id)
+    // Reading it again (a re-render, going back) doesn't start another one.
+    expect(currentRoute()).toEqual({ kind: 'board', id })
+  })
 })
 
 describe('prefs', () => {
@@ -37,8 +61,28 @@ describe('prefs', () => {
 
   it('saves settings', () => {
     expect(loadPrefs().snapShapes).toBe(false) // off until turned on
-    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbar: 'bottom', snapShapes: true })
-    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbar: 'bottom', snapShapes: true })
+    savePrefs({ ...loadPrefs(), theme: 'ocean', toolbarSide: 'left', snapShapes: true })
+    expect(loadPrefs()).toMatchObject({ theme: 'ocean', toolbarSide: 'left', snapShapes: true })
+  })
+
+  it('puts the toolbar where it fits best until you pick a side', () => {
+    expect(loadPrefs().toolbarSide).toBe('auto')
+    savePrefs({ ...loadPrefs(), toolbarSide: 'right' })
+    expect(loadPrefs().toolbarSide).toBe('right')
+    savePrefs({ ...loadPrefs(), toolbarSide: 'auto' })
+    expect(loadPrefs().toolbarSide).toBe('auto')
+  })
+
+  it('keeps a side picked before "auto" existed, but not the old default', () => {
+    // The old setting was saved as 'left' from the first visit, picked or not.
+    const old = (toolbar: string) => localStorage.setItem('grooveboard:prefs', JSON.stringify({ name: 'Happy Otter', color: '#F25B3A', toolbar }))
+    old('left')
+    expect(loadPrefs().toolbarSide).toBe('auto')
+    old('bottom')
+    expect(loadPrefs().toolbarSide).toBe('bottom')
+    expect(JSON.parse(localStorage.getItem('grooveboard:prefs')!)).not.toHaveProperty('toolbar')
+    old('sideways')
+    expect(loadPrefs().toolbarSide).toBe('auto')
   })
 
   it('survives garbage in storage', () => {
