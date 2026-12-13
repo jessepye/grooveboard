@@ -213,7 +213,7 @@ function StickyPopover({ settings, onChange, onDone }: PopoverProps) {
   return (
     <div className="gb-popover" role="dialog" aria-label="Sticky note options">
       <div className="gb-label" style={{ padding: '2px 4px 6px' }}>Sticky note color</div>
-      <div className="gb-swatches">
+      <div className="gb-swatches sticky">
         {STICKY_COLORS.map(c => (
           <button
             key={c.value}

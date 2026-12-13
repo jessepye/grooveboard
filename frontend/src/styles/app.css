@@ -270,14 +270,16 @@ button:disabled { cursor: default; }
 .gb-toolbar.right .gb-popover { right: 56px; top: 50%; transform: translateY(-50%); }
 .gb-toolbar.bottom .gb-popover { bottom: 56px; left: 50%; transform: translateX(-50%); }
 .gb-toolbar.top .gb-popover { top: 56px; left: 50%; transform: translateX(-50%); }
-.gb-swatches { display: grid; grid-template-columns: repeat(4, 32px); gap: 8px; }
+/* Two rows filling the popover's width: the drawing colors in six columns, the sticky-note colors in four. */
+.gb-swatches { display: grid; grid-template-columns: repeat(6, 32px); gap: 8px; justify-content: space-between; }
+.gb-swatches.sticky { grid-template-columns: repeat(4, 32px); }
 .gb-swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--gb-ink); padding: 0; }
 .gb-swatch[aria-pressed="true"] { outline: 3px solid var(--gb-ink); outline-offset: 2px; }
 .gb-size-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1.5px solid var(--gb-line); }
 .gb-size-row input { flex: 1; min-width: 0; accent-color: var(--gb-ink); }
 .gb-size-row output { font-size: 11px; font-weight: 800; width: 22px; text-align: right; }
 .gb-shapes { display: flex; gap: 4px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1.5px solid var(--gb-line); }
-.gb-shapes button { width: 36px; height: 36px; border: var(--gb-stroke); border-radius: 8px; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0; }
+.gb-shapes button { width: 36px; height: 36px; flex-grow: 1; border: var(--gb-stroke); border-radius: 8px; background: transparent; display: flex; align-items: center; justify-content: center; padding: 0; }
 .gb-shapes button[aria-pressed="true"] { background: var(--gb-ink); color: var(--gb-paper); border-color: var(--gb-ink); }
 .gb-segmented { display: flex; gap: 4px; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 1.5px solid var(--gb-line); }
 .gb-segmented button {
@@ -524,6 +526,14 @@ button:disabled { cursor: default; }
 /* A short phone screen: smaller tools, so the column fits in that room. */
 @media (max-width: 600px) and (max-height: 620px) {
   .gb-toolbar.left .gb-tool, .gb-toolbar.right .gb-tool { width: 38px; height: 38px; }
+}
+/* The narrowest phones (320px): smaller swatches and buttons, so a tool's menu fits beside the
+   tools. The sticky-note menu, only four colors wide, already fits. */
+@media (max-width: 359px) {
+  .gb-swatches:not(.sticky) { grid-template-columns: repeat(6, 28px); gap: 6px; }
+  .gb-swatches:not(.sticky) .gb-swatch { width: 28px; height: 28px; }
+  .gb-shapes { gap: 2px; }
+  .gb-shapes button { width: 32px; height: 32px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
