@@ -2,9 +2,10 @@
 // code and screens. Behaves like the dev server's stand-ins (backend/src/local/) in the
 // ways the browser can tell: the same calls, answers and error names.
 
-import { mergeBoards, newCreatorKey, type AccountData, type Claim, type SavedBoard, type TrashedBoard, type UserPrefs } from '@grooveboard/shared'
+import { mergeBoards, newCreatorKey, type AccountData, type BoardState, type Claim, type SavedBoard, type TrashedBoard, type UserPrefs } from '@grooveboard/shared'
 import { Account } from '../account/account'
 import { createCognito, readClaims } from '../account/cognito'
+import type { BoardCopies } from '../lib/boardCopies'
 import type { CreatorKeys } from '../lib/creatorKeys'
 import type { BoardList, RecentBoard } from '../lib/prefs'
 
@@ -230,10 +231,23 @@ export function memoryKeys(): CreatorKeys & { made: Map<string, string> } {
   }
 }
 
-/** An Account on the fake services, with its own storage and device list. */
-export function testAccount(services: FakeServices, device = memoryBoards(), { now = () => Date.now(), storage = memoryStorage(), keys = memoryKeys() } = {}) {
+/** Copies of boards in memory, standing in for this device's (lib/boardCopies.ts). */
+export function memoryCopies(): BoardCopies & { kept: Map<string, BoardState> } {
+  const kept = new Map<string, BoardState>()
+  return {
+    kept,
+    load: async id => (kept.has(id) ? structuredClone(kept.get(id)!) : null),
+    save: async (id, board) => void kept.set(id, structuredClone(board)),
+    remove: async id => void kept.delete(id),
+    clear: async () => kept.clear(),
+  }
+}
+
+/** An Account on the fake services, with its own storage, device list and board copies. */
+export function testAccount(services: FakeServices, device = memoryBoards(), { now = () => Date.now(), storage = memoryStorage(), keys = memoryKeys(), copies = memoryCopies() } = {}) {
   const account = new Account({
     keys,
+    copies,
     cognito: createCognito({ url: COGNITO_URL, clientId: 'test', fetch: services.fetch, now }),
     apiUrl: API_URL,
     fetch: services.fetch,
@@ -242,7 +256,7 @@ export function testAccount(services: FakeServices, device = memoryBoards(), { n
     clearDevice: () => device.clear(),
     now,
   })
-  return { account, device, storage, keys }
+  return { account, device, storage, keys, copies }
 }
 
 export function memoryStorage(): Storage {

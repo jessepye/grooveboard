@@ -7,7 +7,8 @@
 // Signing in moves this device's list into the account (it is then the same list on
 // every device), and the account's settings (made-up name and color, theme, toolbar
 // side, switches) replace this device's; a new account takes this device's settings.
-// Signing out leaves nothing of the account on the device.
+// Signing out leaves nothing of the account on the device, copies of boards included
+// (lib/boardCopies.ts): taking a board off the list or deleting it deletes its copy too.
 //
 // Changes are saved locally at once and sent shortly after, several as one request;
 // offline they wait (in localStorage) and go when the connection is back. The list
@@ -21,6 +22,7 @@ import {
   LIMITS, mergeBoards, samePrefs, type AccountData, type SavedBoard, type TrashedBoard, type UserPrefs,
 } from '@grooveboard/shared'
 import { API_URL, COGNITO_CLIENT_ID, COGNITO_URL } from '../config'
+import { boardCopies, type BoardCopies } from '../lib/boardCopies'
 import { creatorKeys, type CreatorKeys } from '../lib/creatorKeys'
 import { clearRecentBoards, deviceBoards, type BoardList, type RecentBoard } from '../lib/prefs'
 import { CognitoError, createCognito, readClaims, type Cognito, type Tokens } from './cognito'
@@ -74,6 +76,8 @@ export interface AccountDeps {
   device?: BoardList
   clearDevice?: () => void
   keys?: CreatorKeys
+  /** This device's copies of boards. */
+  copies?: BoardCopies
   now?: () => number
 }
 
@@ -87,6 +91,7 @@ export class Account {
   private device: BoardList
   private clearDevice: () => void
   private keys: CreatorKeys
+  private copies: BoardCopies
   private now: () => number
   /** The list as screens see it, the same array until something in it changes. */
   private view: { from: [SavedBoard[], string[], TrashedBoard[]]; list: RecentBoard[] } | null = null
@@ -111,6 +116,7 @@ export class Account {
     this.device = deps.device ?? deviceBoards
     this.clearDevice = deps.clearDevice ?? clearRecentBoards
     this.keys = deps.keys ?? creatorKeys
+    this.copies = deps.copies ?? boardCopies
     this.now = deps.now ?? Date.now
     this.saved = this.read()
     this.state = this.makeState()
@@ -163,7 +169,10 @@ export class Account {
   readonly boards: BoardList = {
     list: () => (this.saved ? this.visible(this.saved) : this.device.list()),
     remember: board => (this.saved ? this.rememberBoard({ id: board.id, title: board.title, openedAt: board.openedAt }) : this.device.remember(board)),
-    forget: id => (this.saved ? this.forgetBoard(id) : this.device.forget(id)),
+    forget: id => {
+      void this.copies.remove(id)
+      return this.saved ? this.forgetBoard(id) : this.device.forget(id)
+    },
     subscribe: onChange => {
       const a = this.subscribe(onChange)
       const b = this.device.subscribe(onChange)
@@ -208,6 +217,7 @@ export class Account {
   private async trashBoard(id: string) {
     const s = this.signedIn()
     await this.request('POST', `/me/boards/${encodeURIComponent(id)}/trash`)
+    void this.copies.remove(id) // nobody can open it now
     if (this.saved !== s) return
     const title = s.boards.find(b => b.id === id)?.title ?? ''
     s.owned = s.owned.filter(x => x !== id)
@@ -231,6 +241,7 @@ export class Account {
   private async deleteForever(id: string) {
     const s = this.signedIn()
     await this.request('DELETE', `/me/trash/${encodeURIComponent(id)}`)
+    void this.copies.remove(id)
     if (this.saved !== s) return
     s.trash = s.trash.filter(t => t.id !== id)
     s.owned = s.owned.filter(x => x !== id)
@@ -523,6 +534,7 @@ export class Account {
 
   private end() {
     clearTimeout(this.timer)
+    void this.copies.clear()
     this.saved = null
     this.failing = false
     this.failures = 0

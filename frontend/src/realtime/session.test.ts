@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { pageItems, type ClientMessage, type ServerMessage, type Sticky, type Stroke } from '@grooveboard/shared'
-import { BoardSession, pace, ROOM_COPIES_PER_SECOND, type SocketLike } from './session'
+import { applyOp, emptyBoard, pageItems, type BoardState, type ClientMessage, type Item, type ServerMessage, type Sticky, type Stroke } from '@grooveboard/shared'
+import { memoryCopies } from '../test/fakeServices'
+import { BoardSession, pace, ROOM_COPIES_PER_SECOND, type SessionOptions, type SocketLike } from './session'
 
 const BOARD = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
 const ME = { name: 'Happy Panda', color: '#F25B3A' }
@@ -392,6 +393,150 @@ describe('BoardSession', () => {
     join()
     vi.advanceTimersByTime(5 * 60_000 + 10)
     expect(sock().types()).toContain('ping')
+  })
+})
+
+describe('this device’s copy of the board', () => {
+  let session: BoardSession
+  let copies: ReturnType<typeof memoryCopies>
+  const sock = () => FakeSocket.all.at(-1)!
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_800_000_000_000)
+    FakeSocket.all = []
+    copies = memoryCopies()
+  })
+  afterEach(() => {
+    session.stop()
+    vi.useRealTimers()
+  })
+
+  const keep = (items: Item[], title = '') => {
+    const board: BoardState = { ...emptyBoard(), meta: { ...emptyBoard().meta, title } }
+    copies.kept.set(BOARD, applyOp(board, { type: 'load', items: items.map(item => ({ page: 0, item })) }))
+  }
+  const create = (opts: Partial<SessionOptions> = {}) => {
+    session = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: ME, socket: url => new FakeSocket(url), copies, ...opts })
+    session.start()
+  }
+  /** Opens the board, and lets it read the copy. */
+  const open = async (opts: Partial<SessionOptions> = {}) => {
+    create(opts)
+    await vi.advanceTimersByTimeAsync(0)
+  }
+  const join = (items: Item[] = []) => {
+    sock().open()
+    sock().receive(welcome())
+    sock().receive({ type: 'state', items: items.map(item => ({ page: 0, item })), done: true })
+  }
+  const shown = () => pageItems(session.getSnapshot().board, 0).map(i => i.id)
+  const kept = () => Object.keys(copies.kept.get(BOARD)?.pages[0] ?? {}).sort()
+
+  it('shows the copy kept last time at once, then the service’s copy in its place', async () => {
+    keep([stroke('a'), stroke('b'), stroke('later', 1_900_000_000_000)], 'Fractions')
+    await open()
+    expect(session.getSnapshot()).toMatchObject({ copy: 'saved', status: 'connecting', board: { meta: { title: 'Fractions' } } })
+    expect(shown()).toEqual(['a', 'b', 'later'])
+    expect(session.clock.next()).toBeGreaterThan(1_900_000_000_000) // drawn after what's on screen
+
+    join([stroke('a'), stroke('c')]) // meanwhile, someone took away b and 'later', and drew c
+    expect(session.getSnapshot()).toMatchObject({ copy: 'current', status: 'live', board: { meta: { title: '' } } })
+    expect(shown()).toEqual(['a', 'c'])
+  })
+
+  it('puts what you draw on the copy on top of the service’s, and sends it on joining', async () => {
+    keep([stroke('a')])
+    await open()
+    session.add(0, [stroke('mine', 200)])
+    expect(shown()).toEqual(['a', 'mine'])
+    join([stroke('a'), stroke('c')])
+    expect(shown()).toEqual(['a', 'c', 'mine'])
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0 }, { type: 'add', page: 0, items: [stroke('mine', 200)] }])
+  })
+
+  it('puts what you drew before the copy was read on top of it', async () => {
+    keep([stroke('a')])
+    create()
+    session.add(0, [stroke('quick', 200)])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shown()).toEqual(['a', 'quick'])
+    join([stroke('a')])
+    expect(shown()).toEqual(['a', 'quick'])
+    expect(sock().types()).toEqual(['hello', 'add'])
+  })
+
+  it('shows nothing until the board arrives when this device has no copy, and says so', async () => {
+    await open()
+    expect(session.getSnapshot().copy).toBe('none')
+    join([stroke('a')])
+    expect(session.getSnapshot().copy).toBe('current')
+    expect(shown()).toEqual(['a'])
+  })
+
+  it('ignores the copy if the service’s arrived first', async () => {
+    keep([stroke('a'), stroke('gone')])
+    create()
+    join([stroke('a')])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(shown()).toEqual(['a'])
+    expect(session.getSnapshot().copy).toBe('current')
+  })
+
+  it('starts a new board as it is: empty, nothing to wait for', async () => {
+    await open({ fresh: true })
+    expect(session.getSnapshot()).toMatchObject({ copy: 'current', status: 'connecting' })
+    expect(shown()).toEqual([])
+  })
+
+  it('shows the copy of a new board opened again (after changing your name)', async () => {
+    keep([stroke('a')])
+    await open({ fresh: true })
+    expect(session.getSnapshot().copy).toBe('saved')
+    expect(shown()).toEqual(['a'])
+  })
+
+  it('keeps the copy up to date while connected: on joining, a few seconds after changes, and on leaving', async () => {
+    await open()
+    join([stroke('a')])
+    expect(kept()).toEqual(['a'])
+
+    session.add(0, [stroke('b')])
+    sock().receive({ type: 'add', page: 0, items: [stroke('c')] }) // someone else's
+    expect(kept()).toEqual(['a'])
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(kept()).toEqual(['a', 'b', 'c'])
+
+    session.add(0, [stroke('d')])
+    session.stop()
+    expect(kept()).toEqual(['a', 'b', 'c', 'd'])
+  })
+
+  it('leaves out of the copy what you draw offline, which may never get to the service', async () => {
+    await open()
+    join([stroke('a')])
+    session.add(0, [stroke('b')])
+    sock().drop() // b was sent: the copy keeps it
+    expect(kept()).toEqual(['a', 'b'])
+
+    session.add(0, [stroke('offline')])
+    await vi.advanceTimersByTimeAsync(3000) // trying to reconnect
+    session.saveCopyNow()
+    expect(kept()).toEqual(['a', 'b'])
+
+    join([stroke('a'), stroke('b')]) // back: the change goes, and then into the copy
+    expect(sock().types()).toEqual(['hello', 'add', 'add']) // b again (sent just before the drop), and the new one
+    expect(kept()).toEqual(['a', 'b', 'offline'])
+  })
+
+  it('deletes the copy of a board that was deleted', async () => {
+    keep([stroke('a')])
+    await open()
+    sock().open()
+    sock().receive({ type: 'error', code: 'board-deleted', message: 'This board was deleted.' })
+    expect(copies.kept.has(BOARD)).toBe(false)
+    session.stop()
+    expect(copies.kept.has(BOARD)).toBe(false)
   })
 })
 

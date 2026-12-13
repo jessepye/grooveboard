@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UserPrefs } from '@grooveboard/shared'
+import { emptyBoard, type UserPrefs } from '@grooveboard/shared'
 import { fakeServices, memoryBoards, memoryStorage, testAccount, type FakeServices } from '../test/fakeServices'
 import { CognitoError, createCognito, friendlyMessage, readClaims } from './cognito'
 
@@ -19,13 +19,15 @@ afterEach(() => {
 
 describe('signed out', () => {
   it('lists, remembers and forgets boards on this device', () => {
-    const { account, device } = testAccount(services, memoryBoards([{ id: id(1), title: 'A', openedAt: T }]))
+    const { account, device, copies } = testAccount(services, memoryBoards([{ id: id(1), title: 'A', openedAt: T }]))
+    copies.kept.set(id(1), emptyBoard())
     expect(account.getState().user).toBeNull()
     expect(account.boards.where()).toBe('device')
     account.boards.remember({ id: id(2), title: 'B', openedAt: T + 1 })
     expect(account.boards.list().map(b => b.id)).toEqual([id(2), id(1)])
     account.boards.forget(id(1))
     expect(device.boards.map(b => b.id)).toEqual([id(2)])
+    expect(copies.kept.has(id(1))).toBe(false) // nor its copy
     expect(services.calls).toEqual([])
   })
 })
@@ -147,14 +149,16 @@ describe('signed in', () => {
 
   it('signs out: saves what waits, ends the refresh token and leaves nothing on the device', async () => {
     const device = memoryBoards()
-    const { account, storage } = await signedIn(device)
+    const { account, storage, copies } = await signedIn(device)
     account.boards.remember({ id: id(1), title: 'Last one', openedAt: T })
+    copies.kept.set(id(1), emptyBoard())
     await account.signOut()
     expect(services.kept(EMAIL)!.boards.map(b => b.title)).toEqual(['Last one'])
     expect(services.calls).toContain('cognito RevokeToken')
     expect(account.getState().user).toBeNull()
     expect(account.boards.list()).toEqual([])
     expect(storage.length).toBe(0)
+    expect(copies.kept.size).toBe(0) // no copies of boards either
   })
 
   it('deletes the account and what it keeps', async () => {
@@ -213,23 +217,27 @@ describe('boards you made, and the trash', () => {
 
   it('moves a board to the trash and back, and deletes it for good', async () => {
     services.addUser(EMAIL, PASSWORD)
-    const { account } = testAccount(services)
+    const { account, copies } = testAccount(services)
     await account.signIn(EMAIL, PASSWORD)
     account.startBoard(id(1))
     account.boards.remember({ id: id(1), title: 'Volcanoes', openedAt: T })
     await account.flush()
+    copies.kept.set(id(1), emptyBoard())
 
     await account.boards.deleteBoard(id(1))
     expect(account.boards.list()).toEqual([])
     expect(account.boards.trash()).toMatchObject([{ id: id(1), title: 'Volcanoes' }])
     expect(services.boards.get(id(1))!.trashedAt).toBeDefined()
+    expect(copies.kept.has(id(1))).toBe(false) // nobody can open it now
 
     await account.boards.restoreBoard(id(1))
     expect(account.boards.list()).toMatchObject([{ id: id(1), title: 'Volcanoes', owned: true }])
     expect(account.boards.trash()).toEqual([])
 
     await account.boards.deleteBoard(id(1))
+    copies.kept.set(id(1), emptyBoard()) // say another tab had it open
     await account.boards.deleteForever(id(1))
+    expect(copies.kept.has(id(1))).toBe(false)
     expect(account.boards.trash()).toEqual([])
     expect(account.boards.list()).toEqual([])
     await account.flush()

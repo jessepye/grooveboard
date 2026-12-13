@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { LIMITS, trashEndsAt, type TrashedBoard } from '@grooveboard/shared'
 import type { Notice } from '../realtime/session'
 import { Icon } from './Icon'
@@ -18,6 +18,26 @@ export function Toast({ notice, onDismiss }: { notice: Notice; onDismiss(): void
           <Icon name="x" size={14} />
         </button>
       </div>
+    </div>
+  )
+}
+
+/** A board that loads quickly never shows the note below. */
+export const LOADING_NOTE_MS = 500
+
+/** Over the page while the board is on its way and this device has no copy of it, so an
+ * empty page isn't taken for an empty board. */
+export function BoardLoading({ offline }: { offline: boolean }) {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const t = setTimeout(() => setShown(true), LOADING_NOTE_MS)
+    return () => clearTimeout(t)
+  }, [])
+  if (!shown) return null
+  return (
+    <div className="gb-page-loading" role="status">
+      <span className="gb-spinner" aria-hidden="true" />
+      {offline ? 'Can’t connect. Trying again…' : 'Loading the board…'}
     </div>
   )
 }

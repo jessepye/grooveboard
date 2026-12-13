@@ -53,6 +53,19 @@ is on) → `state` in chunks (the board). Changes
 that arrive meanwhile are held until the last chunk. Then the browser's unsent changes
 (the outbox, kept while offline) are applied on top and sent.
 
+Joining takes a second or two (a Lambda that may be starting cold, then several DynamoDB
+calls one after another), so meanwhile the browser shows its own copy of the board from last time,
+if it has one (`frontend/src/lib/boardCopies.ts`, in IndexedDB: a board can be up to
+5 MB, more than localStorage holds). Most boards haven't changed since, and one that has
+is put right when the service's copy arrives, the same way as after being offline: the
+service's copy replaces it, with anything drawn meanwhile on top. The copy is saved only
+while connected (on joining, a few seconds after changes, and on leaving), so it is the
+board as the service has it. A board the device has no copy of says "Loading the board…"
+if it takes more than half a second; a board just started doesn't wait at all. The
+device keeps the 20 boards saved last. Taking a board off your list, deleting it and
+signing out delete copies too, so on a shared Chromebook the next person finds nothing of
+yours.
+
 **Following:** each browser says which page it is looking at (`page`, sent when it
 changes, even alone on the board, because the service keeps it on the connection for
 newcomers). Following someone just changes your page when theirs changes; nothing is sent
