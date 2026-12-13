@@ -43,6 +43,17 @@ describe('Whiteboard', () => {
     expect(screen.getByRole('status')).toHaveTextContent(/live/i)
   })
 
+  it('warns when changes made offline are not saved yet', async () => {
+    render(<Harness session={session} />)
+    act(() => socket.join())
+    act(() => socket.close()) // the connection drops
+    expect(screen.getByRole('status')).toHaveTextContent(/^offline$/i) // nothing to lose yet
+    await userEvent.keyboard('s')
+    fireEvent.pointerDown(screen.getByTestId('page'), { clientX: 300, clientY: 300, button: 0, pointerType: 'mouse', pointerId: 1 })
+    expect(screen.getByRole('status')).toHaveTextContent('Offline · not saved yet')
+    expect(screen.getByRole('status')).toHaveAttribute('title', expect.stringMatching(/stay on this board/))
+  })
+
   it('shows sticky notes from the board', () => {
     render(<Harness session={session} />)
     act(() => socket.join([{ page: 0, item: { id: 'sticky001', t: 1, u: 1, kind: 'sticky', x: 10, y: 10, color: '#FFE066', rot: 1, text: 'Hello there' } }]))

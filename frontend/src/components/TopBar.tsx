@@ -63,14 +63,18 @@ export function TopBar(props: TopBarProps) {
     if (next !== title) onTitle(next)
   }
 
+  // Offline, changes wait in this tab until GrooveBoard is back: leaving the board (or
+  // closing the tab) loses them. Say so, briefly, once there's something to lose.
+  const unsaved = status === 'offline' && pending > 0
   const statusText =
     status === 'live' ? 'Live'
       : status === 'connecting' ? 'Connecting…'
-        : pending ? `Offline · ${pending} to sync` : 'Offline'
+        : unsaved ? 'Offline · not saved yet' : 'Offline'
   const statusHint =
     status === 'live' ? 'Changes are shared as you make them'
-      : status === 'offline' ? "Can't reach GrooveBoard. Keep drawing: your changes will be shared when it's back."
-        : 'Joining the board…'
+      : unsaved ? "Can't reach GrooveBoard. Your changes are saved when it's back, if you stay on this board until then."
+        : status === 'offline' ? "Can't reach GrooveBoard. Keep drawing: your changes are saved when it's back."
+          : 'Joining the board…'
   const shown = peers.slice(0, MAX_AVATARS - 1)
   const more = peers.length - shown.length
 
@@ -115,7 +119,7 @@ export function TopBar(props: TopBarProps) {
               {title || defaultTitle}
             </button>
           )}
-          <span className="gb-chip" title={statusHint} role="status">
+          <span className={`gb-chip${unsaved ? ' gb-chip-warn' : ''}`} title={statusHint} role="status">
             <span className={`gb-dot ${status === 'live' ? '' : status}`} />
             {statusText}
           </span>

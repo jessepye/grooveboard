@@ -80,6 +80,7 @@ button:disabled { cursor: default; }
 
 .gb-panel { background: var(--gb-paper); border: var(--gb-stroke); border-radius: var(--gb-radius); box-shadow: var(--gb-shadow-sm); }
 .gb-chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--gb-radius-pill); background: var(--gb-bg-deep); font-size: 11px; font-weight: 600; color: var(--gb-ink-soft); white-space: nowrap; }
+.gb-chip-warn { color: #9E3F27; } /* tomato, deep enough to read at 11px on every theme */
 .gb-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--gb-mint); flex-shrink: 0; }
 .gb-dot.connecting { background: var(--gb-mango); animation: gb-pulse 1s ease-in-out infinite alternate; }
 .gb-dot.offline { background: var(--gb-tomato); }
