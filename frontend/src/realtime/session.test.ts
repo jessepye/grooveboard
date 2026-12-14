@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { applyOp, emptyBoard, pageItems, type BoardState, type ClientMessage, type Item, type ServerMessage, type Sticky, type Stroke } from '@grooveboard/shared'
+import { applyOp, emptyBoard, isSeat, pageItems, type BoardState, type ClientMessage, type Item, type ServerMessage, type Sticky, type Stroke } from '@grooveboard/shared'
 import { memoryCopies } from '../test/fakeServices'
 import { BoardSession, pace, ROOM_COPIES_PER_SECOND, type SessionOptions, type SocketLike } from './session'
 
@@ -78,7 +78,22 @@ describe('BoardSession', () => {
     expect(sock().url).toBe(`ws://test/?board=${BOARD}`)
     expect(session.getSnapshot().status).toBe('connecting')
     sock().open()
-    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0 }])
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0, seat: expect.any(String) }])
+  })
+
+  it('keeps its seat across reconnects, and only this session has it', () => {
+    sock().open()
+    const seat = (sock().sent[0] as { seat: string }).seat
+    expect(isSeat(seat)).toBe(true)
+    sock().drop()
+    vi.advanceTimersByTime(1000)
+    sock().open()
+    expect(sock().sent[0]).toMatchObject({ type: 'hello', seat })
+    const other = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: ME, socket: url => new FakeSocket(url) })
+    other.start()
+    sock().open()
+    expect((sock().sent[0] as { seat: string }).seat).not.toBe(seat)
+    other.stop()
   })
 
   it('loads the board from chunked state, holding changes that arrive meanwhile', () => {
@@ -190,7 +205,7 @@ describe('BoardSession', () => {
   it('says which page you are on: in hello, and whenever it changes', () => {
     session.setPage(2)
     sock().open()
-    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 2 }])
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 2, seat: expect.any(String) }])
     sock().receive(welcome())
     sock().receive({ type: 'state', items: [], done: true })
     session.setPage(2)
@@ -294,7 +309,7 @@ describe('BoardSession', () => {
     session = new BoardSession({ url: 'ws://test', boardId: BOARD, identity: ME, creatorKey: key, socket: url => new FakeSocket(url) })
     session.start()
     sock().open()
-    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0, key }])
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0, key, seat: expect.any(String) }])
   })
 
   it('stops, and drops what wasn’t sent, when the board is deleted; tries again when asked (restored)', () => {
@@ -452,7 +467,7 @@ describe('this device’s copy of the board', () => {
     expect(shown()).toEqual(['a', 'mine'])
     join([stroke('a'), stroke('c')])
     expect(shown()).toEqual(['a', 'c', 'mine'])
-    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0 }, { type: 'add', page: 0, items: [stroke('mine', 200)] }])
+    expect(sock().sent).toEqual([{ type: 'hello', ...ME, page: 0, seat: expect.any(String) }, { type: 'add', page: 0, items: [stroke('mine', 200)] }])
   })
 
   it('puts what you drew before the copy was read on top of it', async () => {

@@ -141,7 +141,7 @@ The full description: summary of changes, verification, caveats, follow-ups.
 ## Wire protocol
 
 JSON messages over one WebSocket per board (`wss://ws.grooveboard.online/?board=<uuid>`), defined and validated in `shared/src/protocol.ts` (the comment at its top is the summary):
-- Browser → service: `hello {name, color, page?, key?}` (`key`: the creator key of a board this browser started, so an account can claim it), `add {page, items}`, `update {page, items}`, `del {page, ids}`, `clear {page}`, `meta {meta}`, `cursor {page, x, y}`, `live {page, ink}`, `page {page}`, `ping`
+- Browser → service: `hello {name, color, page?, key?, seat?}` (`key`: the creator key of a board this browser started, so an account can claim it; `seat`: the open page's random id, the same across its reconnects, so the service replaces a connection the page lost instead of showing that person twice; never sent to other browsers), `add {page, items}`, `update {page, items}`, `del {page, ids}`, `clear {page}`, `meta {meta}`, `cursor {page, x, y}`, `live {page, ink}`, `page {page}`, `ping`
 - Service → browser: `welcome {you, peers, meta}`, `state {items, done}` (the board, in chunks, after `welcome`), `add` / `update` / `del` / `meta` (someone's change), `join {peer}`, `leave {id}`, `page {from, page}` (peers carry `page` too, for follow mode), `cursor {from, …}`, `live {from, page, ink}`, `error {code, message}` (`board-deleted` is followed by the service closing the connection)
 - Items carry `t` (creation time: drawing order) and `u` (last change: last writer wins per item). `clear` is answered with `del` to everyone, sender included.
 

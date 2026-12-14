@@ -60,6 +60,13 @@ export function storeContract(name: string, makeStore: () => Promise<Store> | St
         expect(await store.listConnections(board, NOW)).toEqual([])
       })
 
+      it('keeps the seat of the page a connection belongs to', async () => {
+        const id = `c-${crypto.randomUUID()}`
+        await store.addConnection({ id, board, ipHash: 'ip', now: NOW })
+        await store.setPresence(id, board, { name: 'Happy Panda', color: '#F25B3A', page: 1, seat: 'AbCdEfGhIjKlMnOpQrSt-_' }, NOW)
+        expect(await store.listConnections(board, NOW)).toEqual([{ id, name: 'Happy Panda', color: '#F25B3A', page: 1, seat: 'AbCdEfGhIjKlMnOpQrSt-_' }])
+      })
+
       it('ignores connections past their expiry (a missed disconnect)', async () => {
         const id = `c-${crypto.randomUUID()}`
         await store.addConnection({ id, board, ipHash: 'ip', now: NOW })

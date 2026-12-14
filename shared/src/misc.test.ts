@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createClock } from './clock'
-import { isBoardId, isCreatorKey, isItemId, newBoardId, newCreatorKey, newItemId } from './ids'
+import { isBoardId, isCreatorKey, isItemId, isSeat, newBoardId, newCreatorKey, newItemId, newSeat } from './ids'
 import { ANIMALS, ADJECTIVES, BOARD_PLACES, PEER_COLORS, boardTitle, defaultBoardTitle, isFriendlyName, isPeerColor, randomIdentity } from './names'
 
 describe('clock (a hybrid logical clock)', () => {
@@ -49,6 +49,15 @@ describe('ids', () => {
     expect(isCreatorKey('short')).toBe(false)
     expect(isCreatorKey('a'.repeat(42) + '=')).toBe(false)
     expect(isCreatorKey(42)).toBe(false)
+  })
+
+  it('makes seats: 16 random bytes, URL-safe, never the same twice', () => {
+    const seats = Array.from({ length: 50 }, () => newSeat())
+    expect(new Set(seats).size).toBe(50)
+    for (const s of seats) expect(isSeat(s)).toBe(true)
+    expect(seats[0]).toHaveLength(22)
+    expect(isSeat(newCreatorKey())).toBe(false)
+    expect(isSeat(null)).toBe(false)
   })
 
   it('makes random board ids without crypto.randomUUID (plain HTTP, older Safari)', () => {

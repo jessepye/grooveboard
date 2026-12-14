@@ -129,6 +129,44 @@ describe('realtime app', () => {
       expect(sender.to('a')).toContainEqual({ type: 'leave', id: 'b' })
     })
 
+    it('replaces the connection a page lost when it comes back, and never passes on its seat', async () => {
+      const SEAT = 'AbCdEfGhIjKlMnOpQrSt-_'
+      const hello = { type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat: SEAT }
+      await connect('a1')
+      await say('a1', { ...hello, page: 1 })
+      await join('b', 'Brave Otter')
+      sender.clear()
+      // The same page, on a new connection: the old one never said goodbye.
+      await connect('a2')
+      await say('a2', hello)
+      expect(sender.closed).toEqual(['a1'])
+      expect(sender.to('b')).toEqual([
+        { type: 'leave', id: 'a1' },
+        { type: 'join', peer: { id: 'a2', name: 'Happy Panda', color: '#F25B3A' } },
+      ])
+      expect(sender.to('a2')[0]).toEqual({ type: 'welcome', you: 'a2', peers: [{ id: 'b', name: 'Brave Otter', color: '#F25B3A' }], meta: expect.anything() })
+      expect((await store.listConnections(BOARD, now)).map(c => c.id).sort()).toEqual(['a2', 'b'])
+      // The old connection's disconnect, when it comes, announces nothing more.
+      await app.onDisconnect({ connectionId: 'a1' })
+      expect(sender.types('b').filter(t => t === 'leave')).toHaveLength(1)
+      // Someone else joining is told about a2, without its seat.
+      await join('c', 'Calm Koala')
+      const { peers } = sender.to('c')[0] as Extract<ServerMessage, { type: 'welcome' }>
+      expect(peers).toHaveLength(2)
+      expect(peers).toContainEqual({ id: 'a2', name: 'Happy Panda', color: '#F25B3A' })
+      for (const id of ['a2', 'b', 'c']) expect(JSON.stringify(sender.to(id))).not.toContain(SEAT)
+    })
+
+    it('leaves other pages with the same name alone', async () => {
+      await connect('a1')
+      await say('a1', { type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat: 'AbCdEfGhIjKlMnOpQrSt-_' })
+      await connect('a2')
+      await say('a2', { type: 'hello', name: 'Happy Panda', color: '#F25B3A', seat: 'ZyXwVuTsRqPoNmLkJiHg-_' })
+      await join('a3')
+      expect(sender.closed).toEqual([])
+      expect((await store.listConnections(BOARD, now)).map(c => c.id).sort()).toEqual(['a1', 'a2', 'a3'])
+    })
+
     it('sends an empty board as one empty, finished state message', async () => {
       await join('a')
       expect(sender.to('a')[1]).toEqual({ type: 'state', items: [], done: true })
