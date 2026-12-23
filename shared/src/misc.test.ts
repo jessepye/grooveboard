@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createClock } from './clock'
-import { isBoardId, isCreatorKey, isItemId, isSeat, newBoardId, newCreatorKey, newItemId, newSeat } from './ids'
+import { formatBoardId, isBoardId, isCreatorKey, isItemId, isSeat, newBoardId, newCreatorKey, newItemId, newSeat, parseBoardId } from './ids'
 import { ANIMALS, ADJECTIVES, BOARD_PLACES, PEER_COLORS, boardTitle, defaultBoardTitle, isFriendlyName, isPeerColor, randomIdentity } from './names'
 
 describe('clock (a hybrid logical clock)', () => {
@@ -35,9 +35,15 @@ describe('ids', () => {
     expect(a).toHaveLength(12)
   })
 
-  it('accepts only UUIDs as board ids (unguessable, never sequential)', () => {
+  it('accepts short board ids, and the UUIDs of older boards', () => {
     expect(isBoardId(crypto.randomUUID())).toBe(true)
+    expect(isBoardId('k7mx4tnp2q')).toBe(true)
     expect(isBoardId('42')).toBe(false)
+    expect(isBoardId('k7m-x4tn-p2q')).toBe(false) // stored and sent one way only
+    expect(isBoardId('K7MX4TNP2Q')).toBe(false)
+    expect(isBoardId('k7mx4tnp2')).toBe(false)
+    expect(isBoardId('k7mx4tnp2qq')).toBe(false)
+    for (const c of '01oilaeu') expect(isBoardId(`k7mx4tnp2${c}`)).toBe(false)
     expect(isBoardId('not-a-uuid-at-all-not-a-uuid-at-all-xx')).toBe(false)
   })
 
@@ -60,19 +66,32 @@ describe('ids', () => {
     expect(isSeat(null)).toBe(false)
   })
 
-  it('makes random board ids without crypto.randomUUID (plain HTTP, older Safari)', () => {
+  it('makes board ids of 10 easy-to-read characters, never the same twice', () => {
+    const ids = Array.from({ length: 500 }, () => newBoardId())
+    expect(new Set(ids).size).toBe(500)
+    for (const id of ids) expect(isBoardId(id)).toBe(true)
+    expect(new Set(ids.join('')).size).toBe(28) // every character gets used
+  })
+
+  it('makes board ids without crypto.randomUUID (plain HTTP, older Safari)', () => {
     vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) })
     try {
-      const ids = Array.from({ length: 50 }, () => newBoardId())
-      expect(new Set(ids).size).toBe(50)
-      for (const id of ids) {
-        expect(isBoardId(id)).toBe(true)
-        expect(id[14]).toBe('4') // version 4
-        expect('89ab').toContain(id[19]) // RFC 4122 variant
-      }
+      expect(isBoardId(newBoardId())).toBe(true)
     } finally {
       vi.unstubAllGlobals()
     }
+  })
+
+  it('reads a board id however it was typed, and shows it in groups', () => {
+    for (const typed of ['k7mx4tnp2q', 'k7m-x4tn-p2q', 'K7M-X4TN-P2Q', 'k7mx4-tnp2q']) {
+      expect(parseBoardId(typed)).toBe('k7mx4tnp2q')
+    }
+    expect(formatBoardId('k7mx4tnp2q')).toBe('k7m-x4tn-p2q')
+    const uuid = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
+    expect(parseBoardId(uuid.toUpperCase())).toBe(uuid)
+    expect(formatBoardId(uuid)).toBe(uuid)
+    expect(parseBoardId('k7m-x4tn-p2')).toBeNull()
+    expect(parseBoardId('jamboard-alternative')).toBeNull()
   })
 })
 

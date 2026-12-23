@@ -189,10 +189,12 @@ export function storeContract(name: string, makeStore: () => Promise<Store> | St
       })
 
       it('opens a board, and starts one only when its creator’s key comes along', async () => {
-        expect(await store.openBoard(board, NOW)).toBe('open')
+        expect(await store.openBoard(board, NOW)).toBe('missing')
+        expect(await store.openBoard(board, NOW)).toBe('missing') // asking didn't start it
         expect(await store.claimBoard(board, key, owner, NOW)).toBe(true) // nothing there yet: it starts it
         const started = crypto.randomUUID()
         expect(await store.openBoard(started, NOW, key)).toBe('open')
+        expect(await store.openBoard(started, NOW)).toBe('open') // now anyone can
         expect(await store.claimBoard(started, other, owner, NOW)).toBe(false) // wrong key
         expect(await store.claimBoard(started, key, owner, NOW)).toBe(true)
         expect(await store.claimBoard(started, key, owner, NOW)).toBe(true) // again: still theirs

@@ -26,6 +26,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [ ] Read-only share links
 - [ ] Export a page as PNG
 - [ ] QR code in the share dialog
+- [ ] Maybe: a temporary join code (a few digits, good for ~10 minutes) for a class to type, with strict limits on wrong guesses
 - [ ] Google Search Console: verify `grooveboard.online` (DNS record in Route 53) and submit `/sitemap.xml` (by hand)
 - [ ] Get listed where teachers look for Jamboard replacements (AlternativeTo, teacher communities, roundup posts)
 - [ ] Accounts' email through SES from `grooveboard.online`: Cognito's own sender allows ~50 emails a day and comes from `no-reply@verificationemail.com`, which school email may filter (`infra/README.md`, "Accounts")
@@ -49,7 +50,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 - [x] Rate limit per connection: 200 messages per 10 s
 - [x] 50 connections per IP address (salted hash; raw IPs never stored); 40 people per board
 - [x] Board caps: 10,000 items, 5 MB, 20 pages
-- [x] Unguessable board ids (UUIDs); no list of boards anywhere
+- [x] Unguessable board ids (10 random characters, `shared/src/ids.ts`); no list of boards anywhere
 - [x] Generated names only (no free text that could be abusive)
 - [x] Origin check on connect
 - [x] Kill switch: `RealtimeDisabled=1`
@@ -73,7 +74,6 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 
 ## Someday / Maybe
 
-- Memorable board URLs
 - Board history and restore
 - Keep the boards on an account's list past 30 days (today a board on someone's list still expires 30 days after it was last opened)
 - Change an account's email or password while signed in (today: "Forgot your password?")
@@ -92,6 +92,7 @@ The site is live; what's left of Milestone 1. Steps: `infra/README.md`, "Deploy 
 
 ## Done
 
+- Short board links (Dec 2026): a new board's address is `grooveboard.online/k7m-x4tn-p2q` instead of `/b/` and a UUID: short enough to type from a classroom screen (capitals and dashes don't matter, and there are no look-alike characters), still too many to guess. A mistyped link, or an expired board, says "No board here" instead of opening an empty board. Older links keep working. robots.txt now lists what crawlers may read, as boards are at the top of the site
 - No second you, and who's here shows over the toolbar (Dec 2026): a phone that lost its connection without the service hearing (asleep, or changing network) showed up twice on the board after reconnecting, for minutes, and the other copy was sent everyone's messages. Each open page now has a seat it keeps across reconnects, and a reconnect replaces the lost connection at once. The who's-here list opens over the toolbar (it opened under a toolbar along the top), and on phones it opens under the top bar, at its right edge, rather than off the left of the screen
 - Tools as they are (Dec 2026): a tap on a tool picks it with its settings, the eraser too (it used to open its menu each time). A tap on the tool in hand opens its menu, as before, and now so does pressing and holding any tool, or a right click, which picks it too. The eraser takes whole lines unless you pick the pixel eraser; that choice was saved for everyone from the first visit on, so it starts over at whole lines once
 - Toolbar on a phone's top or bottom edge (Dec 2026): a toolbar put along the top no longer hangs off both sides of a phone (wider than the screen, it let the whole screen slide sideways, as on a folded Galaxy Z Fold); like the bottom one, its tools scroll sideways inside it. On phones the menus of a toolbar along the top or bottom open centered on it, instead of being cut off by the scrolling, so they show again

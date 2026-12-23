@@ -26,8 +26,12 @@ export function ShareModal({ title, url, onClose }: ShareModalProps) {
     setTimeout(() => setCopied(false), 1500)
   }
 
+  const { host, pathname } = new URL(url)
+  const typeable = !pathname.startsWith('/b/') // older boards' links are too long to type
+
   return (
     <Modal title="Share board" subtitle={title} onClose={onClose}>
+      {typeable && <p className="gb-link-typed" aria-label="Link to type">{host}/<wbr /><span>{pathname.slice(1)}</span></p>}
       <div className="gb-link-row">
         <div className="gb-link-box">
           <Icon name="globe" size={14} />

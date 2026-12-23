@@ -162,7 +162,7 @@ Resources:
         SigningProtocol: sigv4
 
   # The plain pages (/about, /jamboard-alternative: frontend/vite.config.ts SITE_PAGES) get
-  # their own index.html; board addresses (/b/<id>) and any other path without a file
+  # their own index.html; board addresses (/<id>) and any other path without a file
   # extension get the app's; www.<domain> redirects to <domain>.
   SiteRouter:
     Type: AWS::CloudFront::Function

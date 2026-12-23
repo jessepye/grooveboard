@@ -11,6 +11,11 @@
 // and the connection closed. Moving a board to the trash closes everyone's connection to
 // it the same way (endBoard, called by the accounts API).
 //
+// A short board id nobody has started, or whose board expired, is answered with `no-board`
+// the same way, so a mistyped link says so rather than opening an empty board. Boards with
+// the older UUIDs open empty, as they always have: those links are never typed, and pages
+// opened before `no-board` existed don't know it.
+//
 // Every browser message is validated (parseClientMessage) and counted against the
 // connection's rate limit before anything else. Board changes are stored first and then
 // passed on to everyone else on the board, so someone who joins mid-change either finds
@@ -18,7 +23,7 @@
 
 import { createHash } from 'node:crypto'
 import {
-  LIMITS, isBoardId, parseClientMessage,
+  LIMITS, isBoardId, isShortBoardId, parseClientMessage,
   type ClientMessage, type ErrorCode, type PagedItem, type Peer, type ServerMessage,
 } from '@grooveboard/shared'
 import { hashCreatorKey, type ConnectionRecord, type Store } from '../store/types'
@@ -77,9 +82,14 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
 
   async function hello(conn: ConnectionRecord, msg: Extract<ClientMessage, { type: 'hello' }>) {
     const { id, board } = conn
-    if ((await store.openBoard(board, now(), msg.key && hashCreatorKey(msg.key))) === 'trashed') {
+    const opened = await store.openBoard(board, now(), msg.key && hashCreatorKey(msg.key))
+    if (opened === 'trashed') {
       log({ event: 'refused', reason: 'board-deleted', board, conn: id })
       return shut(id)
+    }
+    if (opened === 'missing' && isShortBoardId(board)) {
+      log({ event: 'refused', reason: 'no-board', conn: id })
+      return closeWith(store, sender, id, NO_BOARD)
     }
     let present = await store.listConnections(board, now())
     const lost = msg.seat ? present.filter(c => c.id !== id && c.seat === msg.seat) : []
@@ -114,7 +124,7 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
   }
 
   /** Tells a connection its board was deleted, and ends it. */
-  const shut = (id: string) => closeWithDeleted(store, sender, id)
+  const shut = (id: string) => closeWith(store, sender, id, DELETED)
 
   async function handle(conn: ConnectionRecord, msg: ClientMessage) {
     const { id, board } = conn
@@ -203,9 +213,10 @@ export function createRealtime({ store, sender, config, now = Date.now, log = de
 }
 
 const DELETED: ServerMessage = { type: 'error', code: 'board-deleted', message: 'This board was deleted.' }
+const NO_BOARD: ServerMessage = { type: 'error', code: 'no-board', message: 'There is no board with this link.' }
 
-async function closeWithDeleted(store: Pick<Store, 'removeConnection'>, sender: Sender, id: string) {
-  await sender.send(id, DELETED)
+async function closeWith(store: Pick<Store, 'removeConnection'>, sender: Sender, id: string, why: ServerMessage) {
+  await sender.send(id, why)
   await sender.close(id)
   await store.removeConnection(id)
 }
@@ -214,7 +225,7 @@ async function closeWithDeleted(store: Pick<Store, 'removeConnection'>, sender: 
  * telling each browser why. The accounts API calls this. */
 export async function endBoard({ store, sender, now = Date.now }: Pick<RealtimeDeps, 'store' | 'sender' | 'now'>, board: string) {
   const conns = await store.listConnections(board, now())
-  await Promise.all(conns.map(c => closeWithDeleted(store, sender, c.id)))
+  await Promise.all(conns.map(c => closeWith(store, sender, c.id, DELETED)))
 }
 
 /** Splits items into groups whose JSON stays under maxBytes. Always at least one group. */

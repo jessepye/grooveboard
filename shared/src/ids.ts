@@ -1,37 +1,55 @@
-// Board ids are UUIDs: unguessable, so nobody can find a board without its link, and
-// the service never lists boards. Item ids only need to be unique within a board, so
-// they are 12 random characters (62^12 ≈ 3 × 10^21), a third the size of a UUID.
+// A board id is all that protects a board (the service never lists boards), but it is also
+// something people type, copied from a classroom screen. So: 10 random characters, shown in
+// groups (k7m-x4tn-p2q), of 28 that are easy to tell apart (no 0/o, 1/l/i) and, with no
+// vowels, don't spell words. 28^10 ≈ 3 × 10^14: with 10,000 boards live, guessing at the
+// service's full message rate day and night would take about two years to find one. Don't
+// make them shorter: 8 characters would take a day.
+//
+// Boards made before Dec 2026 have UUIDs, and keep them.
+//
+// Item ids only need to be unique within a board, so they are 12 random characters.
 
 const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'
+const BOARD_ALPHABET = '23456789bcdfghjkmnpqrstvwxyz'
+const SHORT_BOARD_ID = new RegExp(`^[${BOARD_ALPHABET}]{10}$`)
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const ITEM_ID = /^[A-Za-z0-9_-]{6,32}$/
 
-export function newItemId(length = 12): string {
-  // 248 is the largest multiple of 62 below 256: rejecting bytes above it keeps
+function randomChars(alphabet: string, length: number): string {
+  // Bytes past the largest multiple of the alphabet's size are rejected, which keeps
   // every character equally likely.
+  const limit = 256 - (256 % alphabet.length)
   let out = ''
   while (out.length < length) {
     const bytes = crypto.getRandomValues(new Uint8Array(length * 2))
     for (const b of bytes) {
-      if (b < 248 && out.length < length) out += ALPHABET[b % 62]
+      if (b < limit && out.length < length) out += alphabet[b % alphabet.length]
     }
   }
   return out
 }
 
-export function newBoardId(): string {
-  // crypto.randomUUID only exists on HTTPS (or localhost), and in Safari from 15.4. A
-  // tablet trying a dev server over Wi-Fi, or an older iPad, gets one made from random
-  // bytes instead: a version 4 UUID all the same.
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  const b = crypto.getRandomValues(new Uint8Array(16))
-  b[6] = (b[6] & 0x0f) | 0x40 // version 4
-  b[8] = (b[8] & 0x3f) | 0x80 // RFC 4122 variant
-  const hex = Array.from(b, x => x.toString(16).padStart(2, '0')).join('')
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+export const newItemId = (length = 12): string => randomChars(ALPHABET, length)
+
+export const newBoardId = (): string => randomChars(BOARD_ALPHABET, 10)
+
+/** A short board id as stored and sent: lowercase, no dashes. */
+export const isShortBoardId = (s: unknown): s is string => typeof s === 'string' && SHORT_BOARD_ID.test(s)
+
+export const isBoardId = (s: unknown): s is string => isShortBoardId(s) || (typeof s === 'string' && UUID.test(s))
+
+/** The board id someone typed or followed: capitals are fine, and so are dashes anywhere
+ * in a short one, or none. Null if it can't be a board's. */
+export function parseBoardId(typed: string): string | null {
+  const id = typed.toLowerCase()
+  if (UUID.test(id)) return id
+  const short = id.replace(/-/g, '')
+  return isShortBoardId(short) ? short : null
 }
 
-export const isBoardId = (s: unknown): s is string => typeof s === 'string' && UUID.test(s)
+/** A board id as shown in links: short ones in groups, k7m-x4tn-p2q. */
+export const formatBoardId = (id: string): string =>
+  isShortBoardId(id) ? `${id.slice(0, 3)}-${id.slice(3, 7)}-${id.slice(7)}` : id
 
 // A creator key proves "this browser started that board": 32 random bytes, base64url.
 // The browser that starts a board keeps it, and sends it in its hello; the service keeps

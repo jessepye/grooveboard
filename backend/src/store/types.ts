@@ -35,6 +35,8 @@ export type AddResult = { ok: true } | { ok: false; reason: 'board-full' | 'boar
 
 /** 'trashed': in its owner's trash, or deleted for good and waiting to be removed. */
 export type BoardState = 'open' | 'trashed'
+/** 'missing': never started, or expired and removed. */
+export type OpenResult = BoardState | 'missing'
 
 /** A board an account made, as its owner sees it. */
 export interface OwnedBoard {
@@ -63,8 +65,9 @@ export interface Store {
   setMeta(board: string, meta: Partial<BoardMeta>, now: number): Promise<boolean>
   /** Someone opens the board. An open board is kept for another retention period; one in
    * the trash is left alone. A board that doesn't exist yet is started if `keyHash` (the
-   * hash of its creator's key) comes along, so the creator can claim it later. */
-  openBoard(board: string, now: number, keyHash?: string): Promise<BoardState>
+   * hash of its creator's key) comes along, so the creator can claim it later; without
+   * one it is 'missing', and nothing is saved. */
+  openBoard(board: string, now: number, keyHash?: string): Promise<OpenResult>
   /** Adds items, unless that would take the board past its item or size limit, or it is
    * in the trash. */
   addItems(board: string, page: number, items: Item[], now: number): Promise<AddResult>

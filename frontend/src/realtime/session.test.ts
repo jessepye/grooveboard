@@ -544,6 +544,20 @@ describe('this device’s copy of the board', () => {
     expect(kept()).toEqual(['a', 'b', 'offline'])
   })
 
+  it('stops trying, and keeps no copy, when there is no such board', async () => {
+    keep([stroke('a')])
+    await open()
+    sock().open()
+    sock().receive({ type: 'error', code: 'no-board', message: 'There is no board with this link.' })
+    sock().drop()
+    expect(session.getSnapshot().status).toBe('missing')
+    const sockets = FakeSocket.all.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    session.retryNow()
+    expect(FakeSocket.all).toHaveLength(sockets)
+    expect(copies.kept.has(BOARD)).toBe(false)
+  })
+
   it('deletes the copy of a board that was deleted', async () => {
     keep([stroke('a')])
     await open()

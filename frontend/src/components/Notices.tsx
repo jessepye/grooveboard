@@ -59,6 +59,41 @@ export function RoomFull({ onRetry, onNewBoard }: { onRetry(): void; onNewBoard(
   )
 }
 
+interface NoBoardProps {
+  /** Takes it off your boards list, if it is on it: then it was a board, and has expired. */
+  onForget?(): void
+  onHome(): void
+  onNewBoard(): void
+}
+
+/** The address isn't a board's: a link typed wrong, or a board that expired. */
+export function NoBoard({ onForget, onHome, onNewBoard }: NoBoardProps) {
+  useEffect(() => {
+    document.title = 'No board here · GrooveBoard'
+  }, [])
+  return (
+    <div className="gb-fullscreen-msg">
+      <div className="gb-modal" role="dialog" aria-labelledby="gb-no-board">
+        <h2 id="gb-no-board">No board here</h2>
+        <p className="gb-modal-sub" style={{ lineHeight: 1.5, marginTop: 10 }}>
+          {onForget
+            ? `This board is gone. Boards are kept for ${LIMITS.retentionDays} days after the last visit.`
+            : `Check the link for a typo. If it’s right, the board may be gone: boards are kept for ${LIMITS.retentionDays} days after the last visit.`}
+        </p>
+        {onForget && (
+          <p style={{ marginTop: 12 }}>
+            <button className="gb-link-btn" onClick={onForget}>Take it off my list of boards</button>
+          </p>
+        )}
+        <div className="gb-modal-foot">
+          <button className="gb-btn" onClick={onHome}>Home</button>
+          <button className="gb-btn gb-btn-primary" onClick={onNewBoard}>New board</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 interface BoardDeletedProps {
   /** The board as it is in your trash, if it is in yours. */
   inYourTrash?: TrashedBoard

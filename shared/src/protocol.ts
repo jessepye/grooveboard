@@ -25,6 +25,9 @@
 // with error `board-deleted` and closes the connection, and so does a board that is
 // moved to the trash while people are on it.
 //
+// A hello without a key, on a short board id nobody has started, is answered with error
+// `no-board` and the connection closed: a mistyped link, or a board that expired.
+//
 // `seat` in hello is the open page's seat (ids.ts), the same across its reconnects. A
 // hello with the seat of another connection on the board replaces that connection: it
 // was lost without the service hearing (a phone asleep, a change of network), and would
@@ -64,6 +67,7 @@ export type ErrorCode =
   | 'not-joined' // a message before hello, or from an unknown connection
   | 'unavailable' // the service is switched off
   | 'board-deleted' // the board is in the trash, or deleted for good
+  | 'no-board' // nobody started a board with this id, or it expired
 
 export type ServerMessage =
   | { type: 'welcome'; you: string; peers: Peer[]; meta: BoardMeta }

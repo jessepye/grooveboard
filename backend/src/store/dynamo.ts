@@ -40,7 +40,7 @@ import {
 import { DEFAULT_META, LIMITS, type BoardMeta, type Item, type PagedItem } from '@grooveboard/shared'
 import {
   CONNECTION_TTL_MS, DAY_MS, itemBytes,
-  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Presence, type Store,
+  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OpenResult, type OwnedBoard, type Presence, type Store,
 } from './types'
 import type { BoardLimits } from './memory'
 
@@ -207,7 +207,7 @@ export class DynamoStore implements Store {
     }
   }
 
-  async openBoard(board: string, now: number, keyHash?: string): Promise<BoardState> {
+  async openBoard(board: string, now: number, keyHash?: string): Promise<OpenResult> {
     try {
       await this.db.send(new UpdateCommand({
         TableName: this.table, Key: { pk: B(board), sk: META },
@@ -219,18 +219,16 @@ export class DynamoStore implements Store {
     } catch (err) {
       if (!isConditionFailure(err)) throw err
     }
-    // In the trash, or not started: a board with nothing on it has nothing to keep,
-    // unless its creator is here to start it.
+    // In the trash, or not started: then only its creator starts it.
     if (await this.isTrashed(board)) return 'trashed'
-    if (keyHash) {
-      await this.db.send(new PutCommand({
-        TableName: this.table,
-        Item: { pk: B(board), sk: META, keyHash, expiresAt: retention(now) },
-        ConditionExpression: 'attribute_not_exists(pk)',
-      })).catch(err => {
-        if (!isConditionFailure(err)) throw err // someone started it just now
-      })
-    }
+    if (!keyHash) return 'missing'
+    await this.db.send(new PutCommand({
+      TableName: this.table,
+      Item: { pk: B(board), sk: META, keyHash, expiresAt: retention(now) },
+      ConditionExpression: 'attribute_not_exists(pk)',
+    })).catch(err => {
+      if (!isConditionFailure(err)) throw err // someone started it just now
+    })
     return 'open'
   }
 

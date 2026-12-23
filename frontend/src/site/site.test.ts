@@ -61,8 +61,12 @@ describe('site pages', () => {
   })
 
   it('keeps boards out of search results, and crawlers from starting them', () => {
-    expect(robots).toMatch(/^Disallow: \/b\/$/m)
-    expect(robots).toMatch(/^Disallow: \/new$/m)
+    // Boards are at the top of the site: only what is listed may be crawled.
+    expect(robots).toMatch(/^Disallow: \/$/m)
+    const allowed = [...robots.matchAll(/^Allow: (.+)$/gm)].map(m => m[1])
+    expect(allowed.filter(a => !a.endsWith('$'))).toEqual(['/assets/'])
+    for (const path of sitemapPaths) expect(allowed).toContain(`${path}$`)
+    expect(allowed).not.toContain('/new$')
     expect(robots).toContain(`Sitemap: ${SITE}/sitemap.xml`)
   })
 })

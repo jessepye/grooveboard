@@ -28,9 +28,14 @@ function write(made: Made) {
     if (Object.keys(made).length) localStorage.setItem(KEY, JSON.stringify(made))
     else localStorage.removeItem(KEY)
   } catch {
-    // Storage full or blocked: the board can't be claimed later, and works all the same.
+    // Storage full or blocked: the board can't be claimed later, and works all the same
+    // (`unsaved` starts it).
   }
 }
+
+/** Keys made since the page opened. Storage may be blocked, and without its key a new
+ * board can't be started at all. */
+const unsaved = new Map<string, string>()
 
 /** Where an account finds the keys to claim (a stand-in in tests). */
 export interface CreatorKeys {
@@ -47,10 +52,11 @@ export interface CreatorKeys {
 export const creatorKeys: CreatorKeys = {
   make(board) {
     const key = newCreatorKey()
+    unsaved.set(board, key)
     write({ ...read(), [board]: { key, at: Date.now() } })
     return key
   },
-  get: board => read()[board]?.key,
+  get: board => read()[board]?.key ?? unsaved.get(board),
   waiting() {
     const made = read()
     const fresh = Object.entries(made).filter(([, m]) => typeof m?.key === 'string' && Date.now() - m.at < KEEP_MS)
@@ -59,7 +65,10 @@ export const creatorKeys: CreatorKeys = {
   },
   drop(boards) {
     const made = read()
-    for (const b of boards) delete made[b]
+    for (const b of boards) {
+      delete made[b]
+      unsaved.delete(b)
+    }
     write(made)
   },
 }
