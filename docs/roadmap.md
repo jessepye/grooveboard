@@ -43,6 +43,6 @@ Deployed in December 2026: `grooveboard.online` is live, and every merge to `mai
 
 ## Later phases (sketch)
 
-- **Phase 2: Scale and durability.** Memorable board URLs. Board history and restore. If per-message pricing becomes the main cost, compare a small always-on WebSocket service (Lightsail, EC2 or Fargate) against API Gateway at the usage seen (notes in `todo.md`, Someday). Initial monetization (no ads before accounts; see the audience decision above).
+- **Phase 2: Scale and durability.** Board history and restore. If per-message pricing becomes the main cost, compare a small always-on WebSocket service (Lightsail, EC2 or Fargate) against API Gateway at the usage seen (notes in `todo.md`, Someday). Initial monetization (no ads before accounts; see the audience decision above).
 - **Phase 3: A paid tier.** Optional sign-in is built (Dec 2026); next to it: boards kept as long as an account wants them, a dashboard, and a subscription (Stripe or Paddle).
 - **Phase 4: Production readiness.** Observability (structured logs are in; metrics, tracing), performance work, WAF, security audits, cost review.

@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { boardIdFromPath, boardPath, currentRoute } from './route'
+import { creatorKeys } from './creatorKeys'
 import { loadPrefs, savePrefs, rememberBoard, recentBoards, forgetBoard } from './prefs'
 import { History } from './history'
 import { distToSegment, hitItem, appendPoint, roundCoord } from './geometry'
@@ -9,7 +10,17 @@ import type { Shape, Stroke } from '@grooveboard/shared'
 const BOARD = '6f1d3c2a-5b4e-4f7a-9c8d-0e1f2a3b4c5d'
 
 describe('route', () => {
-  it('reads the board id from /b/<uuid>', () => {
+  it('reads a short board id at the top of the site, however it was typed', () => {
+    for (const path of ['/k7m-x4tn-p2q', '/k7m-x4tn-p2q/', '/K7MX4TNP2Q', '/b/k7m-x4tn-p2q']) {
+      expect(boardIdFromPath(path)).toBe('k7mx4tnp2q')
+    }
+    expect(boardPath('k7mx4tnp2q')).toBe('/k7m-x4tn-p2q')
+    window.history.replaceState(null, '', '/K7MX4TNP2Q')
+    expect(currentRoute()).toEqual({ kind: 'board', id: 'k7mx4tnp2q' })
+    expect(window.location.pathname).toBe('/k7m-x4tn-p2q')
+  })
+
+  it('reads an older board id from /b/<uuid>', () => {
     expect(boardIdFromPath(`/b/${BOARD}`)).toBe(BOARD)
     expect(boardIdFromPath(`/b/${BOARD}/`)).toBe(BOARD)
   })
@@ -24,10 +35,15 @@ describe('route', () => {
     expect(boardPath(BOARD)).toBe(`/b/${BOARD}`)
   })
 
-  it('shows the landing page at / and at addresses it does not know', () => {
-    for (const path of ['/', '/elsewhere', '/b/42']) {
+  it('shows the landing page at /', () => {
+    window.history.replaceState(null, '', '/')
+    expect(currentRoute()).toEqual({ kind: 'home' })
+  })
+
+  it('says there is no board at addresses that cannot be one', () => {
+    for (const path of ['/elsewhere', '/b/42', '/k7m-x4tn-p2', '/k7m-x4tn-p20']) {
       window.history.replaceState(null, '', path)
-      expect(currentRoute()).toEqual({ kind: 'home' })
+      expect(currentRoute()).toEqual({ kind: 'nowhere' })
       expect(window.location.pathname).toBe(path)
     }
   })
@@ -42,10 +58,27 @@ describe('route', () => {
     const route = currentRoute()
     expect(route.kind).toBe('board')
     const id = route.kind === 'board' ? route.id : ''
-    expect(window.location.pathname).toBe(`/b/${id}`)
+    expect(window.location.pathname).toBe(boardPath(id))
+    expect(window.location.pathname).toMatch(/^\/\w{3}-\w{4}-\w{3}$/)
     expect(boardIdFromPath(window.location.pathname)).toBe(id)
     // Reading it again (a re-render, going back) doesn't start another one.
     expect(currentRoute()).toEqual({ kind: 'board', id })
+  })
+})
+
+describe('creator keys', () => {
+  it('keeps a new board’s key while the page is open when storage is blocked', () => {
+    const blocked = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    try {
+      const key = creatorKeys.make('k7mx4tnp2q')
+      expect(creatorKeys.get('k7mx4tnp2q')).toBe(key)
+      creatorKeys.drop(['k7mx4tnp2q'])
+      expect(creatorKeys.get('k7mx4tnp2q')).toBeUndefined()
+    } finally {
+      blocked.mockRestore()
+    }
   })
 })
 

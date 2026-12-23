@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useState } from 'react'
 import { applyOp, defaultBoardTitle, emptyBoard } from '@grooveboard/shared'
+import { ShareModal } from './ShareModal'
 import { Whiteboard } from './Whiteboard'
 import { BoardSession, type SessionOptions } from '../realtime/session'
 import { FakeSocket } from '../test/fakeSocket'
@@ -599,6 +600,31 @@ describe('Whiteboard', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Take it off my list of boards' }))
     expect(boards.list()).toEqual([])
     expect(onHome).toHaveBeenCalled()
+  })
+
+  it('shows a short link in full, to type by hand', async () => {
+    const view = render(<ShareModal title="Volcano" url="https://grooveboard.online/k7m-x4tn-p2q" onClose={() => {}} />)
+    expect(screen.getByLabelText('Link to type')).toHaveTextContent('grooveboard.online/k7m-x4tn-p2q')
+    view.rerender(<ShareModal title="Volcano" url={`https://grooveboard.online/b/${BOARD}`} onClose={() => {}} />)
+    expect(screen.queryByLabelText('Link to type')).toBeNull()
+  })
+
+  it('says when there is no such board, and offers to take an expired one off your list', async () => {
+    const missing = () => act(() => {
+      socket.open()
+      socket.receive({ type: 'error', code: 'no-board', message: 'There is no board with this link.' })
+    })
+    const { unmount } = render(<Harness session={session} boards={memoryBoards()} />)
+    missing()
+    expect(screen.getByRole('dialog', { name: 'No board here' })).toHaveTextContent('Check the link')
+    expect(screen.queryByRole('button', { name: /take it off/i })).toBeNull()
+    unmount()
+
+    const boards = memoryBoards([{ id: BOARD, title: 'Volcano', openedAt: Date.now() }])
+    render(<Harness session={session} boards={boards} />)
+    expect(screen.getByRole('dialog', { name: 'No board here' })).toHaveTextContent('This board is gone')
+    await userEvent.click(screen.getByRole('button', { name: /take it off/i }))
+    expect(boards.list()).toEqual([])
   })
 
   it('lets the owner restore a board from their trash, and opens it again', async () => {

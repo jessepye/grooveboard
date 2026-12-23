@@ -1,4 +1,4 @@
-// Routes (lib/route.ts): / is the landing page, /new starts a board, /b/<board id> opens
+// Routes (lib/route.ts): / is the landing page, /new starts a board, /<board id> opens
 // that board. Moving between them changes the address without reloading the page.
 //
 // The account (account/account.ts) is app-wide: signed in, the boards list and the
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { newBoardId } from '@grooveboard/shared'
 import { appAccount, type Account } from './account/account'
 import { Landing } from './components/Landing'
+import { NoBoard } from './components/Notices'
 import { Whiteboard } from './components/Whiteboard'
 import { loadPrefs, savePrefs, type BoardList, type Prefs } from './lib/prefs'
 import { HOME_PATH, boardPath, currentRoute, type Route } from './lib/route'
@@ -51,6 +52,7 @@ export function App({ account = appAccount() }: { account?: Account }) {
   if (route.kind === 'home') {
     return <Landing account={account} me={prefs} onOpenBoard={open} onNewBoard={newBoard} />
   }
+  if (route.kind === 'nowhere') return <NoBoard onHome={home} onNewBoard={newBoard} />
   return (
     <BoardScreen
       key={route.id} boardId={route.id} fresh={route.fresh} prefs={prefs} onPrefs={setPrefs} boards={account.boards}

@@ -1,7 +1,15 @@
-# Boards (/b/<id>) are private to whoever has the link: keep them out of search results.
+# Boards (/k7m-x4tn-p2q, and older ones at /b/<id>) are private to whoever has the link:
+# keep them out of search results. They sit at the top of the site, so everything is off
+# limits except the pages listed here ($ ends the address) and the files they need.
 # /new starts a board: crawlers following "Start a board" links shouldn't make them.
 User-agent: *
-Disallow: /b/
-Disallow: /new
+Disallow: /
+Allow: /$
+Allow: /about$
+Allow: /jamboard-alternative$
+Allow: /assets/
+Allow: /favicon.svg$
+Allow: /og-image.png$
+Allow: /sitemap.xml$
 
 Sitemap: https://grooveboard.online/sitemap.xml

@@ -4,7 +4,7 @@
 import { DEFAULT_META, LIMITS, type BoardMeta, type Item, type PagedItem } from '@grooveboard/shared'
 import {
   CONNECTION_TTL_MS, DAY_MS, itemBytes,
-  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OwnedBoard, type Presence, type Store,
+  type AddResult, type BoardConnection, type BoardState, type ConnectionRecord, type OpenResult, type OwnedBoard, type Presence, type Store,
 } from './types'
 
 interface Conn extends ConnectionRecord {
@@ -99,11 +99,12 @@ export class MemoryStore implements Store {
     return true
   }
 
-  async openBoard(board: string, now: number, keyHash?: string): Promise<BoardState> {
+  async openBoard(board: string, now: number, keyHash?: string): Promise<OpenResult> {
     const b = this.boards.get(board)
     if (b?.trashedAt !== undefined) return 'trashed'
     if (b) b.expiresAt = now + LIMITS.retentionDays * DAY_MS
     else if (keyHash) this.board(board, now).keyHash = keyHash
+    else return 'missing'
     return 'open'
   }
 

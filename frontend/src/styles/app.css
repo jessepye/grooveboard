@@ -336,6 +336,9 @@ button:disabled { cursor: default; }
 .gb-modal-foot { display: flex; gap: 10px; justify-content: flex-end; margin-top: 18px; }
 .gb-note { background: var(--gb-bg-deep); border-radius: var(--gb-radius); padding: 10px 14px; margin: 16px 0 0; display: flex; align-items: flex-start; gap: 10px; font-size: 13px; color: var(--gb-ink-soft); line-height: 1.45; }
 .gb-note svg { flex-shrink: 0; margin-top: 1px; }
+/* The board's address to read out or copy by hand; on a narrow phone it breaks after the "/". */
+.gb-link-typed { margin: 14px 0; text-align: center; font-size: 22px; font-weight: 700; line-height: 1.35; user-select: text; }
+.gb-link-typed span { white-space: nowrap; }
 .gb-link-row { display: flex; gap: 8px; margin: 18px 0 0; }
 .gb-link-box { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 36px; border: var(--gb-stroke); border-radius: var(--gb-radius); background: var(--gb-bg); }
 .gb-link-box input { flex: 1; min-width: 0; border: 0; background: transparent; font-family: var(--gb-font-mono); font-size: 12.5px; color: var(--gb-ink); outline: none; }

@@ -45,8 +45,9 @@ export interface SocketLike {
 }
 
 export type Change = Exclude<BoardOp, { type: 'load' }>
-/** 'deleted': the board is in its owner's trash, or deleted for good. */
-export type Status = 'connecting' | 'live' | 'offline' | 'room-full' | 'deleted'
+/** 'deleted': the board is in its owner's trash, or deleted for good. 'missing': there is
+ * no board with this id (a mistyped link), or it expired. */
+export type Status = 'connecting' | 'live' | 'offline' | 'room-full' | 'deleted' | 'missing'
 export type Notice = { kind: 'board-full' } | { kind: 'unavailable' }
 /** Where the board on screen came from: 'none' yet (the service's copy is on its way, and
  * this device has none), 'saved' (this device's copy from last time, until the service's
@@ -308,7 +309,7 @@ export class BoardSession {
   /** Shows this device's copy of the board until the service's arrives. */
   private async showSaved() {
     const saved = await this.opts.copies?.load(this.opts.boardId)
-    if (!saved || this.stopped || this.loaded || this.snap.copy === 'saved' || this.snap.status === 'deleted') return
+    if (!saved || this.stopped || this.loaded || this.snap.copy === 'saved' || this.gone()) return
     for (const page of Object.values(saved.pages)) {
       for (const item of Object.values(page)) {
         this.clock.observe(item.t)
@@ -326,7 +327,7 @@ export class BoardSession {
   }
 
   private scheduleSave() {
-    if (this.opts.copies && this.snap.status !== 'deleted') this.saveTimer ??= setTimeout(() => this.saveCopy(), SAVE_COPY_MS)
+    if (this.opts.copies && !this.gone()) this.saveTimer ??= setTimeout(() => this.saveCopy(), SAVE_COPY_MS)
   }
 
   /** Saves this device's copy now, if it has changed (the page is being hidden or left). */
@@ -339,7 +340,7 @@ export class BoardSession {
   private saveCopy() {
     if (this.saveTimer) clearTimeout(this.saveTimer)
     this.saveTimer = null
-    if (this.joined && this.snap.status !== 'deleted') void this.opts.copies?.save(this.opts.boardId, this.snap.board)
+    if (this.joined && !this.gone()) void this.opts.copies?.save(this.opts.boardId, this.snap.board)
   }
 
   private applyRemote(msg: ServerMessage, notify = true) {
@@ -412,6 +413,7 @@ export class BoardSession {
         this.set({ status: 'room-full' })
         return
       case 'board-deleted':
+      case 'no-board':
         // Nothing to keep trying: changes not sent can't go anywhere either. No copy to
         // keep: nobody can open it now.
         this.outbox = []
@@ -419,7 +421,7 @@ export class BoardSession {
         if (this.saveTimer) clearTimeout(this.saveTimer)
         this.saveTimer = null
         void this.opts.copies?.remove(this.opts.boardId)
-        this.set({ status: 'deleted', pending: 0, peers: [], cursors: {}, live: {} })
+        this.set({ status: msg.code === 'no-board' ? 'missing' : 'deleted', pending: 0, peers: [], cursors: {}, live: {} })
         return
       case 'unavailable':
         this.set({ notice: { kind: 'unavailable' } })
@@ -432,9 +434,14 @@ export class BoardSession {
     }
   }
 
-  /** The service said no (crowded, or deleted): don't reconnect on our own. */
+  /** Nobody can open this board. */
+  private gone() {
+    return this.snap.status === 'deleted' || this.snap.status === 'missing'
+  }
+
+  /** The service said no (crowded, deleted or missing): don't reconnect on our own. */
   private turnedAway() {
-    return this.snap.status === 'room-full' || this.snap.status === 'deleted'
+    return this.snap.status === 'room-full' || this.gone()
   }
 
   private sweepLive() {

@@ -13,7 +13,7 @@ import type { BoardSession, SessionSnapshot } from '../realtime/session'
 import { useTrash } from '../account/useAccount'
 import { BoardsDrawer } from './BoardsDrawer'
 import { HelpModal } from './HelpModal'
-import { BoardDeleted, RoomFull, Toast } from './Notices'
+import { BoardDeleted, NoBoard, RoomFull, Toast } from './Notices'
 import { PageNav, ZoomControl } from './PageControls'
 import { SIZE_RANGE, TOOLS } from './constants'
 import { PageSurface } from './PageSurface'
@@ -248,7 +248,7 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
         title={board.meta.title}
         defaultTitle={defaultBoardTitle(boardId)}
         onTitle={title => session.setMeta({ title })}
-        status={status === 'room-full' || status === 'deleted' ? 'offline' : status}
+        status={status === 'room-full' || status === 'deleted' || status === 'missing' ? 'offline' : status}
         pending={snapshot.pending}
         canUndo={snapshot.canUndo}
         canRedo={snapshot.canRedo}
@@ -331,6 +331,16 @@ export function Whiteboard({ boardId, session, snapshot, prefs, onPrefs, boards 
       )}
 
       {status === 'room-full' && <RoomFull onRetry={() => session.rejoin()} onNewBoard={onNewBoard} />}
+      {status === 'missing' && (
+        <NoBoard
+          onForget={boards.list().some(b => b.id === boardId) ? () => {
+            boards.forget(boardId)
+            onHome()
+          } : undefined}
+          onHome={onHome}
+          onNewBoard={onNewBoard}
+        />
+      )}
       {status === 'deleted' && (
         <BoardDeleted
           inYourTrash={trash.find(t => t.id === boardId)}

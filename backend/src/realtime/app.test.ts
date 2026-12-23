@@ -69,7 +69,7 @@ describe('realtime app', () => {
       expect(await connect('a')).toEqual({ status: 200 })
     })
 
-    it('refuses a board id that is not a UUID', async () => {
+    it('refuses what is not a board id', async () => {
       expect(await connect('a', { board: '42' })).toEqual({ status: 400 })
     })
 
@@ -98,6 +98,26 @@ describe('realtime app', () => {
   })
 
   describe('joining', () => {
+    it('says when nobody has started a board with a short id, and starts nothing', async () => {
+      const board = 'k7mx4tnp2q'
+      await join('a', 'Happy Panda', board)
+      expect(sender.to('a')).toEqual([{ type: 'error', code: 'no-board', message: 'There is no board with this link.' }])
+      expect(sender.closed).toEqual(['a'])
+      expect(await store.listConnections(board, now)).toEqual([])
+
+      // Its creator's key starts it, and then anyone with the link can open it.
+      await connect('maker', { board })
+      await say('maker', { type: 'hello', name: 'Happy Panda', color: '#F25B3A', key: 'k'.repeat(43) })
+      expect(sender.types('maker')).toEqual(['welcome', 'state'])
+      await join('b', 'Brave Otter', board)
+      expect(sender.types('b')).toEqual(['welcome', 'state'])
+    })
+
+    it('still opens an older (UUID) board that isn’t there as an empty one', async () => {
+      await join('a')
+      expect(sender.types('a')).toEqual(['welcome', 'state'])
+    })
+
     it('welcomes with who is here and the board settings, then sends the board', async () => {
       await join('a')
       await say('a', { type: 'add', page: 0, items: [stroke('s00001')] })

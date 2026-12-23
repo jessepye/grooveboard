@@ -31,6 +31,22 @@ line until it is rubbed. If two people rub the same item at the same moment, bot
 replace it, so one rub's gap can come back (the same last-writer-wins trade as
 elsewhere, just visible as ink).
 
+## Board links
+
+A board is at `grooveboard.online/k7m-x4tn-p2q`: 10 random characters, meant to be typed.
+The link is all that protects a board, so the length is a trade: with 10,000 boards live,
+guessing at the service's full message rate (500 a second) would take about two years to
+find any one of them, and the cost breaker would trip long before. With 8 characters it
+would take a day, with 6 a couple of minutes. The 28 characters leave out look-alikes
+(0/o, 1/l/i) and vowels (so no words). Capitals and dashes don't matter when typed
+(`parseBoardId`); the id is stored and sent in lowercase without dashes.
+
+Typed links get mistyped, so a short id nobody has started is refused: only a `hello` with
+the creator key (see "Accounts") starts a board, and anyone else gets the error `no-board`
+and sees "No board here", as they do for a board that has expired. Boards from before
+Dec 2026 have UUIDs at `/b/<uuid>`; those links work as they always have, and an expired
+one opens empty. Names people choose were left out: they would be easy to guess.
+
 ## Sync model: one item, one write
 
 Changes are small operations on items: `add`, `update`, `del`, `clear`, `meta`. An

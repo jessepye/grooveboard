@@ -2,7 +2,7 @@
 // as in AWS with everything kept in memory:
 //
 //   npm run dev -w backend
-//   ws://localhost:3001/?board=<uuid>     the realtime service (realtime/app.ts)
+//   ws://localhost:3001/?board=<id>       the realtime service (realtime/app.ts)
 //   http://localhost:3001/api/me          the accounts API (account/app.ts)
 //   http://localhost:3001/cognito/        a stand-in for Amazon Cognito (local/cognito.ts):
 //                                         sign-up codes are printed here, not emailed
